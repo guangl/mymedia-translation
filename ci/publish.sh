@@ -40,9 +40,17 @@ for arch in amd64 arm64; do
   assets+=("$archive")
 done
 
+# Only advance the stable channel along its existing history. A maintenance
+# release from an older branch keeps its own versioned image and Release.
+promote=true
 flags=(--draft --verify-tag --title "MyMedia Translation $tag")
 if [[ "$version" == *-* ]]; then
+  promote=false
   flags+=(--prerelease --latest=false)
+elif git show-ref --verify --quiet refs/remotes/origin/latest &&
+  ! git merge-base --is-ancestor refs/remotes/origin/latest HEAD; then
+  promote=false
+  flags+=(--latest=false)
 fi
 notes="多架构镜像 $image。离线部署请下载对应架构的 .tar.gz，核对 GitHub 提供的摘要后执行 docker load -i 文件名。本地镜像为 $local_image。发布指南见 $guide"
 gh release create "$tag" "${flags[@]}" --notes "$notes" "${assets[@]}" ||
@@ -56,8 +64,22 @@ for arch in amd64 arm64; do
 done
 docker buildx imagetools create -t "$image" "$image-amd64" "$image-arm64" ||
   fail '合并镜像失败。请确认两个架构均已上传，核对 Buildx 版本并处理草稿。'
-docker buildx imagetools inspect --raw "$image" | jq -e '
-  [.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"]' >/dev/null ||
+manifest=$(docker buildx imagetools inspect --raw "$image") ||
+  fail '无法读取版本镜像清单。请检查 GHCR 访问权限和网络，保留草稿供排查。'
+jq -e '
+  [.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"]' <<< "$manifest" >/dev/null ||
   fail '多架构清单不完整。请检查两个架构标签及 GHCR 清单，保留草稿供排查。'
+if [[ "$promote" == true ]]; then
+  latest="ghcr.io/$repository:latest"
+  docker buildx imagetools create -t "$latest" "$image" ||
+    fail '无法更新 latest 镜像。请核对 GHCR 写入权限和版本镜像清单，保留草稿供排查。'
+  actual=$(docker buildx imagetools inspect --raw "$latest") && [[ "$actual" == "$manifest" ]] ||
+    fail 'latest 与版本清单不一致。请检查是否有并发发布，并从正确的版本镜像重新标记 latest。'
+fi
 gh release edit "$tag" --draft=false ||
   fail '镜像已上传，Release 仍是草稿。请检查附件和 contents 写入权限后再发布。'
+if [[ "$promote" == true ]]; then
+  # Use the job token without persisting credentials or forcing a branch move.
+  git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:refs/heads/latest ||
+    fail '版本和镜像已发布，Git latest 分支更新失败。请核对分支权限和发布顺序，仅从已发布标签快进该分支。'
+fi

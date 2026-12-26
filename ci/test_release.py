@@ -14,6 +14,9 @@ set -eu
 echo "${0##*/} $*" >>"$HOME/actions"
 case "${0##*/} $*" in
   "cargo metadata "*) echo '{"packages":[{"name":"mymedia-translation","version":"0.1.0-rc.1"}]}' ;;
+  "git show-ref --verify --quiet refs/remotes/origin/latest") test -n "${HAS_LATEST:-}" ;;
+  "git merge-base --is-ancestor refs/remotes/origin/latest HEAD") test -z "${OLDER_BRANCH:-}" ;;
+  "git -c "*" push origin HEAD:refs/heads/latest") ;;
   "git rev-parse HEAD") echo "$GITHUB_SHA" ;;
   "git rev-parse refs/tags/"*) echo "${TAG_COMMIT:-$GITHUB_SHA}" ;;
   "docker save "*) printf '%s' "$2" ;;
@@ -27,6 +30,12 @@ case "${0##*/} $*" in
     printf '[{"Os":"linux","Architecture":"%s","Config":{"Labels":{"org.opencontainers.image.revision":"%s","org.opencontainers.image.version":"0.1.0-rc.1"}}}]' "$(cat arch)" "${IMAGE_COMMIT:-$GITHUB_SHA}" ;;
   "docker login "*) read -r token || test "$token" = fixture; test -z "${LOGIN_FAILED:-}" ;;
   "docker push "*) test -z "${PUSH_FAILED:-}" ;;
+  "docker buildx imagetools inspect --raw "*:latest)
+    if test -n "${STALE_LATEST:-}"; then
+      echo '{}'
+    else
+      echo '{"manifests":[{"platform":{"os":"linux","architecture":"arm64"}},{"platform":{"os":"linux","architecture":"amd64"}}]}'
+    fi ;;
   "docker buildx imagetools inspect "*)
     if test -n "${MISSING_ARM64:-}"; then
       echo '{"manifests":[{"platform":{"os":"linux","architecture":"amd64"}}]}'
@@ -137,11 +146,29 @@ class Release(unittest.TestCase):
         self.assertLess(log.index(f"docker buildx imagetools inspect --raw {package}"),
                         log.index("gh release edit v1.2.3 --draft=false"))
 
+        latest = "ghcr.io/owner/project:latest"
+        self.assertIn(f"docker buildx imagetools create -t {latest} {package}", log)
+        self.assertLess(log.index(f"docker buildx imagetools inspect --raw {latest}"),
+                        log.index("gh release edit v1.2.3 --draft=false"))
+        self.assertTrue(log.rstrip().endswith("push origin HEAD:refs/heads/latest"))
+
+    def test_stable_channel_rejects_mismatched_manifests_and_skips_backports(self):
+        self.prepare("1.2.3")
+        release = dict(GITHUB_REF="refs/tags/v1.2.3", HAS_LATEST="1")
+        failed = self.publish(**release, STALE_LATEST="1")
+        self.assertNotIn("push origin", failed)
+        backport = self.publish(**release, OLDER_BRANCH="1", ok=True)
+        self.assertIn("--latest=false", backport)
+        self.assertNotIn("project:latest", backport)
+        self.assertNotIn("push origin", backport)
+
     def test_checks_both_images_before_creating_draft_and_publishes_last(self):
         log = self.publish(ok=True)
         before, after = log.split("gh release create")
         self.assertEqual(before.count("docker image inspect"), 2)
         self.assertIn("--prerelease --latest=false", after)
+        self.assertNotIn("project:latest", log)
+        self.assertNotIn("push origin", log)
         self.assertIn(GUIDE, after)
         self.assertEqual(after.count("docker push ghcr.io/owner/project:v0.1.0-rc.1-"), 2)
         self.assertIn("docker buildx imagetools inspect", after)

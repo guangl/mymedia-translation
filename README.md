@@ -45,19 +45,19 @@ export MYMEDIA_TRANSLATION_TOKEN="$(openssl rand -hex 32)"
 
 ### 2. 启动服务
 
-**Docker** 提供 Linux AMD64 和 ARM64 镜像。下面的命令将端口仅映射到宿主机回环地址。
+**Docker** 提供 Linux AMD64 和 ARM64 镜像。下面的命令拉取 [GitHub Packages](https://github.com/guangl/mymedia-translation/pkgs/container/mymedia-translation) 的最新正式版，仅将端口映射到宿主机回环地址。要固定本版，可将 `latest` 换为 `v1.0.0`。
 
 ```sh
-docker run -d --name mymedia-translation \
+docker run -d --pull always --name mymedia-translation \
   --read-only --cap-drop ALL --stop-timeout 90 \
   -p 127.0.0.1:8788:8788 \
   -e MYMEDIA_DEEPSEEK_API_KEY \
   -e MYMEDIA_TRANSLATION_TOKEN \
   -e MYMEDIA_DEEPSEEK_MODEL \
-  ghcr.io/guangl/mymedia-translation:v0.1.0
+  ghcr.io/guangl/mymedia-translation:latest
 ```
 
-无法访问 GHCR 时，可从 [v0.1.0 Release](https://github.com/guangl/mymedia-translation/releases/tag/v0.1.0) 下载对应架构的 `.tar.gz`，按[离线部署步骤](https://guangl.github.io/mymedia-translation/#rollback)核对 GitHub 提供的摘要并载入镜像。将上面最后一行替换为 `mymedia-translation:v0.1.0`。
+无法访问 GHCR 时，可从 [v1.0.0 Release](https://github.com/guangl/mymedia-translation/releases/tag/v1.0.0) 下载对应架构的 `.tar.gz`，按[离线部署步骤](https://guangl.github.io/mymedia-translation/#rollback)核对 GitHub 提供的摘要并载入镜像。离线运行时去掉 `--pull always`，将上面最后一行替换为 `mymedia-translation:v1.0.0`。
 
 **从源码运行**。安装稳定版 Rust，在本仓库根目录执行以下命令。若已启动容器，请先释放同一端口。源码启动会占用前台终端，调用时需在另一个终端提供相同的访问令牌。
 
@@ -128,12 +128,13 @@ curl --fail-with-body -sS http://127.0.0.1:8788/translate \
 
 如果翻译服务已在运行，配置好以上两项后重启片屿即可。容器内的 `127.0.0.1` 指向容器自身，请从片屿所在的网络确认服务可达。
 
-如果片屿仓库包含 `server/translation` 子模块，可以随片屿一起构建。将上面两项写入 `deploy/.env`，服务地址使用 `http://translation:8788`，另设 `MYMEDIA_TRANSLATION_DEEPSEEK_API_KEY`。Compose 会将它映射为翻译容器的 `MYMEDIA_DEEPSEEK_API_KEY`。在 **MyMedia 仓库根目录** 执行以下命令。
+使用片屿的 `translation` Compose 配置时，容器直接拉取 `ghcr.io/guangl/mymedia-translation:latest`。将上面两项写入 `deploy/.env`，服务地址使用 `http://translation:8788`，另设 `MYMEDIA_TRANSLATION_DEEPSEEK_API_KEY`。Compose 会将它映射为翻译容器的 `MYMEDIA_DEEPSEEK_API_KEY`。在 **MyMedia 仓库根目录** 执行以下命令。
 
 ```sh
-git submodule update --init -- server/translation
 docker compose --env-file deploy/.env -f deploy/compose.yaml --profile translation up -d --build
 ```
+
+片屿使用 Git 子模块 `server/translation` 进行源码联测。执行 `git submodule update --init --remote -- server/translation` 可检出 `latest` 分支指向的正式版。只运行容器时可跳过这一步。
 
 ## 出错时如何处理
 
@@ -162,6 +163,6 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml --profile translati
 | [`tests/`](tests/) | 真实进程的 HTTP 接口回归 |
 | [`docs/`](docs/) 和 [`ci/`](ci/) | OpenAPI、Pages、验收场景与构建发布脚本 |
 
-[CI](https://github.com/guangl/mymedia-translation/actions/workflows/ci.yml) 按改动选择任务。版本标签 `v<版本号>` 必须匹配 `Cargo.toml`，全部检查通过后发布 GitHub Release 和 GitHub Packages 多架构镜像。详细流程见[发布与回滚](https://guangl.github.io/mymedia-translation/#release)。
+[CI](https://github.com/guangl/mymedia-translation/actions/workflows/ci.yml) 按改动选择任务。版本标签 `v<版本号>` 必须匹配 `Cargo.toml`，全部检查通过后发布 GitHub Release 和 GitHub Packages 多架构镜像。正式版会同步更新镜像的 `latest` 标签和 Git 的 `latest` 分支，候选版只使用版本标签。详细流程见[发布与回滚](https://guangl.github.io/mymedia-translation/#release)。
 
 本项目采用 [Apache License 2.0](LICENSE)。[署名声明](https://guangl.github.io/mymedia-translation/#notice)与镜像随附的 NOTICE 保持一致。

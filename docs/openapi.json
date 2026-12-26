@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MyMedia 翻译服务",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "description": "提供影视元数据和字幕翻译，服务无状态，可独立使用。默认监听本机回环地址，跨主机调用请使用可信网络和 HTTPS。\n\n通用路由错误适用于整个服务。未知路径返回 404（not_found），已知路径收到不支持的方法返回 405（method_not_allowed）。除 HEAD 外，错误响应均使用 ErrorResponse 结构。",
     "license": {
       "name": "Apache License 2.0",
