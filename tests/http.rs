@@ -1,0 +1,214 @@
+//! Release binaries ignore the loopback provider override. Never test translations against them.
+#![cfg(debug_assertions)]
+
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    routing::post,
+};
+use reqwest::{Client, RequestBuilder, redirect::Policy};
+use serde_json::{Value, json};
+use std::{
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    net::TcpListener,
+    time::{sleep, timeout},
+};
+
+const KEY: &str = "MYMEDIA_DEEPSEEK_API_KEY";
+const TOKEN: &str = "MYMEDIA_TRANSLATION_TOKEN";
+
+fn command() -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mymedia-translation"));
+    cmd.env_clear()
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|path| ("LLVM_PROFILE_FILE", path)));
+    cmd
+}
+
+struct Server(Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn startup_identifies_the_missing_setting_without_printing_credentials() {
+    // Keep the address occupied so even a regression cannot block this test on serve().
+    let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    for (missing, supplied) in [(TOKEN, KEY), (KEY, TOKEN)] {
+        let output = command()
+            .env("MYMEDIA_BIND", occupied.local_addr().unwrap().to_string())
+            .env(supplied, "startup-secret")
+            .output()
+            .unwrap();
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && message.contains(missing),
+            "{message}"
+        );
+        assert!(!message.contains("startup-secret"));
+    }
+}
+
+async fn model(
+    State(calls): State<Arc<AtomicUsize>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, &'static str)> {
+    calls.fetch_add(1, Ordering::Relaxed);
+    assert_eq!(headers["authorization"], "Bearer fixture");
+    let input: Value =
+        serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+    let reply = match input["texts"]["0"].as_str().unwrap() {
+        "auth-secret" => return Err((StatusCode::UNAUTHORIZED, "upstream-secret")),
+        "review-secret" if input.get("drafts").is_some() => json!({}),
+        "review-secret" => json!({"0":"draft-secret"}),
+        "Hello" if input.get("drafts").is_some() => {
+            assert_eq!(input["drafts"], json!({"0":"您好","1":"再见"}));
+            json!({"1":null,"0":"你好"})
+        }
+        "Hello" => {
+            assert_eq!(input["subtitle"], true);
+            assert_eq!(input["context"]["next"], json!(["Later"]));
+            json!({"1":"再见","0":"您好"})
+        }
+        _ => panic!("unexpected provider request"),
+    };
+    Ok(Json(
+        json!({"choices":[{"message":{"content":reply.to_string()}}]}),
+    ))
+}
+
+async fn error(req: RequestBuilder, status: u16, code: &str, stage: &str, retryable: bool) {
+    let response = req.send().await.unwrap();
+    assert_eq!(response.status(), status, "{code}");
+    assert!(
+        response.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("application/json")
+    );
+    let body: Value = response.json().await.unwrap();
+    assert!(!body.to_string().contains("-secret"));
+    let error = &body["error"];
+    assert_eq!(error["code"], code);
+    assert_eq!(error["stage"], stage);
+    assert_eq!(error["retryable"], retryable);
+    for field in ["message", "action"] {
+        assert!(
+            error[field].as_str().is_some_and(|s| !s.trim().is_empty()),
+            "{code} {field}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn http_contract_and_provider_isolation() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let api = Router::new()
+        .route("/chat/completions", post(model))
+        .with_state(calls.clone());
+    let fixture = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let bind = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut server = Server(
+        command()
+            .env("MYMEDIA_BIND", bind.to_string())
+            .env("MYMEDIA_DEEPSEEK_TEST_PORT", port.to_string())
+            .env(KEY, "model-secret")
+            .env(TOKEN, "client-secret")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let base = format!("http://{bind}");
+    timeout(Duration::from_secs(8), async {
+        loop {
+            assert!(
+                server.0.try_wait().unwrap().is_none(),
+                "translator exited at startup"
+            );
+            if let Ok(health) = client.get(format!("{base}/health")).send().await {
+                assert_eq!(health.status(), 204);
+                break;
+            }
+            sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("translator did not become ready");
+    let url = format!("{base}/translate");
+    let submit = || client.post(&url).bearer_auth("client-secret");
+    let batch = |text: &str| submit().json(&json!({"target_language":"zh","texts":[text]}));
+    let malformed = submit()
+        .header("content-type", "application/json")
+        .body("{");
+    let missing = submit().json(&json!({"texts":["input-secret"]}));
+    let invalid = submit().json(&json!({"target_language":"zh_CN","texts":["input-secret"]}));
+    for (request, status, code) in [
+        (client.post(&url).body("{"), 401, "unauthorized"),
+        (client.get(format!("{base}/healthz")), 404, "not_found"),
+        (client.get(&url), 405, "method_not_allowed"),
+        (submit().body("{}"), 415, "unsupported_media_type"),
+        (malformed, 400, "invalid_json"),
+        (missing, 422, "invalid_request"),
+        (batch(&"x".repeat(100_001)), 413, "body_too_large"),
+        (invalid, 400, "invalid_language"),
+    ] {
+        error(request, status, code, "request", false).await;
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    let subtitles = json!({
+        "target_language": "zh",
+        "texts": ["Hello", "Bye"],
+        "subtitle": true,
+        "context": {"next":["Later"]}
+    });
+    let response = submit().json(&subtitles).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"translations":["你好","再见"],"proofread":true})
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    for (input, code, stage, retryable) in [
+        ("auth-secret", "provider_auth", "translation", false),
+        ("review-secret", "output_count", "proofread", true),
+    ] {
+        error(batch(input), 502, code, stage, retryable).await;
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 5);
+    server.0.kill().unwrap();
+    server.0.wait().unwrap();
+    let stdout = server.0.stdout.take().unwrap();
+    let stderr = server.0.stderr.take().unwrap();
+    for log in [
+        std::io::read_to_string(stdout),
+        std::io::read_to_string(stderr),
+    ] {
+        assert!(!log.unwrap().contains("-secret"));
+    }
+    fixture.abort();
+}

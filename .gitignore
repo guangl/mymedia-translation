@@ -1,0 +1,10 @@
+/target/
+/coverage/
+*.profraw
+*.profdata
+*.log
+.env
+.env.*
+.DS_Store
+__pycache__/
+/dist/

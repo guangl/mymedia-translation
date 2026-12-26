@@ -1,0 +1,9 @@
+**
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!NOTICE
+!src/
+!src/**
+**/.env*
+**/.DS_Store
