@@ -9,8 +9,12 @@ fail() {
 
 [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/tags/v* ]] ||
   fail '只允许通过推送版本标签发版。请先完成主分支验证，再推送 v<版本> 标签。'
-version=$(bash ci/version.sh) || fail '版本校验失败。请按上方提示修正后再发版。'
+version=${VERIFIED_VERSION:-}
+if [[ -z "$version" ]]; then
+  version=$(bash ci/version.sh) || fail '版本校验失败。请按上方提示修正后再发版。'
+fi
 tag="v$version"
+[[ "$GITHUB_REF" == "refs/tags/$tag" ]] || fail '标签与已验证版本不一致。请检查本次验证的输出。'
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" &&
    "$(git rev-parse "refs/tags/$tag^{commit}")" == "$GITHUB_SHA" ]] ||
   fail '标签已变更或检出提交不匹配。请核对发布提交并重新运行完整验证。'

@@ -127,8 +127,8 @@ docker run --rm --read-only -p 127.0.0.1:8788:8788 \
 </section>
 <section id="coverage">
   <h2>测试与覆盖率</h2>
-  <p>在仓库根目录执行 <code>cargo test --locked</code>。测试启动真实的翻译进程，使用本地模拟模型，不需要真实密钥。发布镜像使用稳定版 Rust，禁用模拟模型地址。</p>
-  <p>Linux CI 分别要求可执行行、函数、分支和场景四项覆盖率均为 100%。核对整数计数，拒绝零分母、遗漏的生产源码和未通过的场景。分支覆盖使用固定版 Nightly 和 LLVM，以下命令支持 Linux 与 macOS。</p>
+  <p>本地只需快速运行用例时，在仓库根目录执行 <code>cargo test --locked</code>。若需要覆盖率，直接运行下方脚本即可，无需额外跑一次测试。测试启动真实的翻译进程，使用本地模拟模型，不需要真实密钥。发布镜像使用稳定版 Rust，禁用模拟模型地址。</p>
+  <p>Linux CI 分别要求可执行行、函数、分支和场景四项覆盖率均为 100%。核对整数计数，拒绝零分母、遗漏的生产源码和未通过的场景。分支覆盖使用固定版 Nightly 和 LLVM。以下命令支持 Linux 与 macOS，需要安装 jq。</p>
   <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>rustup toolchain install nightly-2026-12-20 --profile minimal --component llvm-tools-preview
 cargo install cargo-llvm-cov --locked --version 0.8.7
 python3 ci/test_coverage.py
@@ -141,18 +141,24 @@ bash ci/coverage.sh</code></pre></div>
 </section>
 <section id="release">
   <h2>并发 CI 与独立发布</h2>
-  <p>代码格式、Clippy、Rust 测试、覆盖率、发布规则、文档和两个架构的镜像构建并行执行。拉取请求及推送到 <code>main</code> 都会验证代码。主分支的文档构建通过后可独立部署到 Pages。只有匹配版本号的标签通过全部验证后才会发布翻译服务。</p>
+  <p>拉取请求和推送到 <code>main</code> 时，CI 根据改动选择任务。同一个拉取请求有新提交时，取消由旧提交触发的检查。推送版本标签时全部检查都要通过，才会发布翻译服务。</p>
+  <dl>
+    <div><dt>选择任务</dt><dd>只改页面样式时仅构建文档。只改 Rust 测试时运行格式检查、Clippy 和带覆盖率的测试。多个文件触发相同检查时只跑一次。未知路径、无法比较提交或工作流自身有改动时运行全部检查。</dd></div>
+    <div><dt>测试与覆盖率</dt><dd>单元测试和 HTTP 测试程序统一编译，随后并行运行。LLVM 汇总同一次运行的数据，分别检查行、函数、分支和场景覆盖率。任务选择、覆盖率门槛与发布脚本各有独立的回归测试。</dd></div>
+    <div><dt>容器镜像</dt><dd>读取并核对一次版本号，AMD64 和 ARM64 并行构建。分步骤核对镜像信息、署名声明、只读运行环境、健康检查和鉴权。只在发布标签时导出镜像和摘要。</dd></div>
+    <div><dt>站点更新</dt><dd>页面脚本语法检查与文档生成可以并行。主分支直接部署本次生成的站点，无需等待镜像。手动触发仅处理文档。</dd></div>
+  </dl>
   <h3>准备版本</h3>
   <p>同步更新 <code>Cargo.toml</code> 和 <code>docs/openapi.json</code> 的 <code>info.version</code>，执行 <code>cargo check</code> 并核对锁文件。可用 <code>0.1.0</code> 或 <code>0.2.0-rc.1</code>，不要添加 <code>+build</code>。候选版标记为预发布。</p>
-  <p>本地验证需要稳定版 Rust、Bash、Python 3.11+、jq、sha256sum、Docker 和<a href="#coverage">覆盖率工具</a>。按 Docker 引擎架构选择 amd64 或 arm64。脚本用占位密钥验证只读容器的版本、健康检查和鉴权响应。</p>
-  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>bash ci/version.sh
+  <p>本地验证需要稳定版 Rust、Bash、Python 3.11+、Node.js、jq、sha256sum、Docker 和<a href="#coverage">覆盖率工具</a>。按 Docker 引擎架构选择 amd64 或 arm64。脚本用占位密钥验证只读容器的版本、健康检查和鉴权响应。</p>
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>python3 ci/test_plan.py
 python3 ci/test_release.py
 python3 ci/test_coverage.py
+node --check docs/site.js
 python3 ci/build_site.py
 bash ci/coverage.sh
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
 bash ci/image.sh amd64</code></pre></div>
   <h3>触发发布</h3>
   <p>提交版本文件，确认目标提交通过检查。以下命令会推送版本标签并触发发布。</p>

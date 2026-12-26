@@ -77,6 +77,7 @@ class Release(unittest.TestCase):
             {"GITHUB_EVENT_NAME": "workflow_dispatch"},
             {"GITHUB_REF": "refs/heads/main"},
             {"GITHUB_REF": "refs/tags/v0.1.0"},
+            {"VERIFIED_VERSION": "1.0.0"},
             {"TAG_COMMIT": "b" * 64},
             {"IMAGE_COMMIT": "b" * 64},
         ]:
@@ -92,7 +93,8 @@ class Release(unittest.TestCase):
 
     def test_stable_tag_uploads_verified_archives_and_one_multi_platform_package(self):
         self.prepare("1.2.3")
-        log = self.publish(ok=True, GITHUB_REF="refs/tags/v1.2.3")
+        log = self.publish(ok=True, GITHUB_REF="refs/tags/v1.2.3", VERIFIED_VERSION="1.2.3")
+        self.assertNotIn("cargo metadata", log)
         self.assertIn("gh release create v1.2.3 --draft --verify-tag", log)
         self.assertNotIn("--prerelease", log)
         package = "ghcr.io/owner/project:v1.2.3"

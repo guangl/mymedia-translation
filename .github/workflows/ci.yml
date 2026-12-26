@@ -10,10 +10,41 @@ on:
 permissions:
   contents: read
 
+# PR diffs are cumulative, so a newer revision can replace the previous run.
+# Main pushes have separate diffs and tags must never cancel another release.
+concurrency:
+  group: translation-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  # Manual dispatch rebuilds Pages. PRs, main pushes and version tags verify in parallel.
+  plan:
+    if: "!github.event.deleted"
+    runs-on: ubuntu-24.04
+    outputs:
+      fmt: ${{ steps.scope.outputs.fmt }}
+      clippy: ${{ steps.scope.outputs.clippy }}
+      tests: ${{ steps.scope.outputs.tests }}
+      images: ${{ steps.scope.outputs.images }}
+      docs: ${{ steps.scope.outputs.docs }}
+      js: ${{ steps.scope.outputs.js }}
+      release: ${{ steps.scope.outputs.release }}
+      gate: ${{ steps.scope.outputs.gate }}
+      plan: ${{ steps.scope.outputs.plan }}
+    steps:
+      - &history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        name: Select checks from the changed files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: python3 ci/plan.py
+
   format:
-    if: &verify github.event_name != 'workflow_dispatch'
+    needs: plan
+    if: needs.plan.outputs.fmt == 'true'
     runs-on: ubuntu-24.04
     steps:
       - &checkout
@@ -25,7 +56,8 @@ jobs:
           cargo fmt --all --check
 
   clippy:
-    if: *verify
+    needs: plan
+    if: needs.plan.outputs.clippy == 'true'
     runs-on: ubuntu-24.04
     steps:
       - *checkout
@@ -38,17 +70,9 @@ jobs:
           rustup component add clippy
           cargo clippy --locked --all-targets -- -D warnings
 
-  test:
-    if: *verify
-    runs-on: ubuntu-24.04
-    steps:
-      - *checkout
-      - *rust-cache
-      - name: Run unit tests and HTTP tests with offline model fixtures
-        run: cargo test --locked
-
-  coverage:
-    if: *verify
+  tests:
+    needs: plan
+    if: needs.plan.outputs.tests == 'true'
     runs-on: ubuntu-24.04
     steps:
       - *checkout
@@ -61,28 +85,62 @@ jobs:
         run: |
           rustup toolchain install nightly-2026-12-20 --profile minimal --component llvm-tools-preview
           command -v cargo-llvm-cov || cargo install cargo-llvm-cov --locked --version 0.8.7
+      - name: Compile the instrumented test binaries once
+        run: bash ci/coverage.sh build
+      - name: Run unit and HTTP suites in parallel
+        run: bash ci/coverage.sh run
+      - name: Export the shared LLVM report
+        run: bash ci/coverage.sh report
       - name: Require complete line, function, branch and scenario coverage
-        run: bash ci/coverage.sh
+        run: python3 ci/check_coverage.py
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: service-coverage
-          path: coverage/
+          path: |
+            coverage/llvm.json
+            coverage/tests.log
           retention-days: 7
 
-  release-guard:
-    if: *verify
+  plan-tests:
+    needs: plan
+    if: needs.plan.outputs.plan == 'true'
     runs-on: ubuntu-24.04
     steps:
       - *checkout
-      - name: Check version and test publication and coverage guards
+      - run: python3 ci/test_plan.py
+
+  release-guard:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - run: python3 ci/test_release.py
+
+  coverage-guard:
+    needs: plan
+    if: needs.plan.outputs.gate == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - run: python3 ci/test_coverage.py
+
+  version:
+    needs: plan
+    if: needs.plan.outputs.images == 'true'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - *checkout
+      - id: read
         run: |
-          bash ci/version.sh
-          python3 ci/test_release.py
-          python3 ci/test_coverage.py
+          version=$(bash ci/version.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   image:
-    if: *verify
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -92,12 +150,21 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    env:
+      IMAGE_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - *checkout
-      - name: Build and test the read-only container
-        run: bash ci/image.sh "${{ matrix.arch }}"
+      - name: Build the release image
+        run: bash ci/image.sh "${{ matrix.arch }}" build
+      - name: Check the architecture, revision, version and notice
+        run: bash ci/image.sh "${{ matrix.arch }}" inspect
+      - name: Check health and authorization in a read-only container
+        run: bash ci/image.sh "${{ matrix.arch }}" smoke
+      - name: Export the tested image and checksum
+        if: &tag github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
+        run: bash ci/image.sh "${{ matrix.arch }}" archive
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
+        if: *tag
         with:
           name: verified-${{ matrix.arch }}
           path: dist/
@@ -105,22 +172,33 @@ jobs:
           compression-level: 0
           retention-days: 3
 
-  docs:
+  site-js:
+    needs: plan
+    if: needs.plan.outputs.js == 'true'
     runs-on: ubuntu-24.04
     steps:
       - *checkout
-      - name: Validate and render the reference
-        run: |
-          node --check docs/site.js
-          python3 ci/build_site.py
+      - run: node --check docs/site.js
+
+  docs:
+    needs: plan
+    if: needs.plan.outputs.docs == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - name: Validate the API contract and render Pages
+        run: python3 ci/build_site.py
       - uses: actions/upload-pages-artifact@v5
-        if: &pages-main github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !github.event.deleted
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           path: dist/site
 
   deploy-pages:
-    needs: docs
-    if: *pages-main
+    needs: [docs, site-js]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      needs.docs.result == 'success' &&
+      (needs.site-js.result == 'success' || needs.site-js.result == 'skipped')
     runs-on: ubuntu-24.04
     concurrency: github-pages
     permissions:
@@ -135,7 +213,7 @@ jobs:
         uses: actions/deploy-pages@v5
 
   publish:
-    needs: [format, clippy, test, coverage, release-guard, image, docs]
+    needs: [plan, format, clippy, tests, plan-tests, release-guard, coverage-guard, version, image, site-js, docs]
     if: success() && github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     concurrency: release-${{ github.ref }}
@@ -143,10 +221,7 @@ jobs:
       contents: write
       packages: write
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - *history
       - uses: actions/download-artifact@v8
         with:
           pattern: verified-*
@@ -155,4 +230,5 @@ jobs:
       - name: Publish exactly the two tested images
         env:
           GH_TOKEN: ${{ github.token }}
+          VERIFIED_VERSION: ${{ needs.version.outputs.version }}
         run: bash ci/publish.sh
