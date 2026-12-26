@@ -21,7 +21,12 @@ case "${0##*/} $*" in
     printf '[{"Os":"linux","Architecture":"%s","Config":{"Labels":{"org.opencontainers.image.revision":"%s","org.opencontainers.image.version":"0.1.0-rc.1"}}}]' "$(cat arch)" "${IMAGE_COMMIT:-$GITHUB_SHA}" ;;
   "docker login "*) read -r token || test "$token" = fixture; test -z "${LOGIN_FAILED:-}" ;;
   "docker push "*) test -z "${PUSH_FAILED:-}" ;;
-  "docker buildx imagetools inspect "*) echo '{"manifests":[{"platform":{"os":"linux","architecture":"arm64"}},{"platform":{"os":"linux","architecture":"amd64"}}]}' ;;
+  "docker buildx imagetools inspect "*)
+    if test -n "${MISSING_ARM64:-}"; then
+      echo '{"manifests":[{"platform":{"os":"linux","architecture":"amd64"}}]}'
+    else
+      echo '{"manifests":[{"platform":{"os":"linux","architecture":"arm64"}},{"platform":{"os":"linux","architecture":"amd64"}}]}'
+    fi ;;
   "docker tag "*|"docker buildx imagetools create "*|"gh release "*) ;;
   *) exit 2 ;;
 esac
@@ -38,12 +43,15 @@ class Release(unittest.TestCase):
         (self.root / "ci").symlink_to(ROOT / "ci")
         for name in ("bash", "jq", "tr", "cat", "sha256sum"):
             (self.root / name).symlink_to(shutil.which(name))
+        self.prepare("0.1.0-rc.1")
+
+    def prepare(self, version):
         for name in ("cargo", "docker", "gh", "git"):
             cmd = self.root / name
-            cmd.write_text(MOCK)
+            cmd.write_text(MOCK.replace("0.1.0-rc.1", version))
             cmd.chmod(0o700)
         for arch in ("amd64", "arm64"):
-            self.asset = self.root / "dist" / f"mymedia-translation-0.1.0-rc.1-linux-{arch}.tar.gz"
+            self.asset = self.root / "dist" / f"mymedia-translation-{version}-linux-{arch}.tar.gz"
             self.asset.write_bytes(arch.encode())
             digest = hashlib.sha256(self.asset.read_bytes()).hexdigest()
             Path(str(self.asset) + ".sha256").write_text(f"{digest}  {self.asset.name}\n")
@@ -78,9 +86,23 @@ class Release(unittest.TestCase):
         self.assertNotIn("gh release", self.publish())
 
     def test_registry_failure_leaves_draft(self):
-        for failure in ("LOGIN_FAILED", "PUSH_FAILED"):
+        for failure in ("LOGIN_FAILED", "PUSH_FAILED", "MISSING_ARM64"):
             with self.subTest(failure):
                 self.assertIn("gh release create", self.publish(**{failure: "1"}))
+
+    def test_stable_tag_uploads_verified_archives_and_one_multi_platform_package(self):
+        self.prepare("1.2.3")
+        log = self.publish(ok=True, GITHUB_REF="refs/tags/v1.2.3")
+        self.assertIn("gh release create v1.2.3 --draft --verify-tag", log)
+        self.assertNotIn("--prerelease", log)
+        package = "ghcr.io/owner/project:v1.2.3"
+        for arch in ["amd64", "arm64"]:
+            filename = f"mymedia-translation-1.2.3-linux-{arch}.tar.gz"
+            self.assertIn(f"{filename} {filename}.sha256", log)
+            self.assertIn(f"docker push {package}-{arch}", log)
+        self.assertIn(f"docker buildx imagetools create -t {package} {package}-amd64 {package}-arm64", log)
+        self.assertLess(log.index(f"docker buildx imagetools inspect --raw {package}"),
+                        log.index("gh release edit v1.2.3 --draft=false"))
 
     def test_checks_both_images_before_creating_draft_and_publishes_last(self):
         log = self.publish(ok=True)
