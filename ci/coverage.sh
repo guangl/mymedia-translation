@@ -16,5 +16,5 @@ rm -f coverage/llvm.json coverage/tests.log
 # cargo-llvm-cov cleans its own previous profiles before running these tests.
 cargo llvm-cov --branch --locked --json --output-path coverage/llvm.json \
   --ignore-filename-regex '(/tests/|/tests\.rs$)' \
-  -- --show-output --test-threads=1 2>&1 | tee coverage/tests.log
+  -- --show-output 2>&1 | tee coverage/tests.log
 python3 ci/check_coverage.py

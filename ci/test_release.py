@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+GUIDE = "https://guangl.github.io/mymedia-translation/#release"
 MOCK = """#!/bin/bash
 set -eu
 case "${0##*/} $*" in
@@ -18,7 +19,7 @@ case "${0##*/} $*" in
   "docker load -i "*linux-arm64.tar.gz) echo arm64 >arch ;;
   "docker image inspect "*)
     printf '[{"Os":"linux","Architecture":"%s","Config":{"Labels":{"org.opencontainers.image.revision":"%s","org.opencontainers.image.version":"0.1.0-rc.1"}}}]' "$(cat arch)" "${IMAGE_COMMIT:-$GITHUB_SHA}" ;;
-  "docker login "*) read -r token || test "$token" = fixture ;;
+  "docker login "*) read -r token || test "$token" = fixture; test -z "${LOGIN_FAILED:-}" ;;
   "docker push "*) test -z "${PUSH_FAILED:-}" ;;
   "docker buildx imagetools inspect "*) echo '{"manifests":[{"platform":{"os":"linux","architecture":"arm64"}},{"platform":{"os":"linux","architecture":"amd64"}}]}' ;;
   "docker tag "*|"docker buildx imagetools create "*|"gh release "*) ;;
@@ -59,11 +60,13 @@ class Release(unittest.TestCase):
         self.assertEqual(run.returncode == 0, ok, run.stderr)
         if not ok:
             self.assertNotIn("gh release edit", log.read_text())
+            self.assertIn(GUIDE, run.stderr)
         return log.read_text()
 
     def test_rejects_wrong_events_tags_commits_and_archives_before_publication(self):
         for override in [
             {"GITHUB_EVENT_NAME": "pull_request"},
+            {"GITHUB_EVENT_NAME": "workflow_dispatch"},
             {"GITHUB_REF": "refs/heads/main"},
             {"GITHUB_REF": "refs/tags/v0.1.0"},
             {"TAG_COMMIT": "b" * 64},
@@ -75,13 +78,16 @@ class Release(unittest.TestCase):
         self.assertNotIn("gh release", self.publish())
 
     def test_registry_failure_leaves_draft(self):
-        self.assertIn("gh release create", self.publish(PUSH_FAILED="1"))
+        for failure in ("LOGIN_FAILED", "PUSH_FAILED"):
+            with self.subTest(failure):
+                self.assertIn("gh release create", self.publish(**{failure: "1"}))
 
     def test_checks_both_images_before_creating_draft_and_publishes_last(self):
         log = self.publish(ok=True)
         before, after = log.split("gh release create")
         self.assertEqual(before.count("docker image inspect"), 2)
         self.assertIn("--prerelease --latest=false", after)
+        self.assertIn(GUIDE, after)
         self.assertEqual(after.count("docker push ghcr.io/owner/project:v0.1.0-rc.1-"), 2)
         self.assertIn("docker buildx imagetools inspect", after)
         self.assertTrue(after.rstrip().endswith("gh release edit v0.1.0-rc.1 --draft=false"))

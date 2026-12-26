@@ -8,12 +8,11 @@ use serde_json::{Value, json};
 
 #[tokio::test]
 async fn every_error_has_documented_status_and_recovery_instructions() {
-    let guide = include_str!("../../ERRORS.md");
-    let rows: Vec<_> = guide
-        .lines()
-        .filter(|line| line.starts_with("| `"))
-        .collect();
-    assert_eq!(rows.len(), Code::ALL.len(), "请核对 ERRORS.md 的错误码清单");
+    let api: Value = serde_json::from_str(include_str!("../../docs/openapi.json")).unwrap();
+    let codes = api["components"]["schemas"]["Error"]["properties"]["code"]["enum"]
+        .as_array()
+        .unwrap();
+    assert_eq!(codes.len(), Code::ALL.len(), "请核对 OpenAPI 的错误码清单");
 
     for &code in Code::ALL {
         let details = code.details();
@@ -21,18 +20,27 @@ async fn every_error_has_documented_status_and_recovery_instructions() {
         let name = name.as_str().unwrap();
         assert!(!details.message.trim().is_empty(), "{name}");
         assert!(!details.action.trim().is_empty(), "{name}");
-        let action = details.action.replace('<', "&lt;").replace('>', "&gt;");
-        let row = format!(
-            "| `{name}` | {} | {} | {} | {} |",
-            details.status.as_u16(),
-            if details.retryable { "是" } else { "否" },
-            details.message,
-            action,
-        );
+        assert!(codes.iter().any(|entry| entry == name), "{name}");
+        let response = match details.status.as_u16() {
+            404 => &api["components"]["responses"]["NotFound"],
+            405 => &api["components"]["responses"]["MethodNotAllowed"],
+            _ => &api["paths"]["/translate"]["post"]["responses"][details.status.as_str()],
+        };
         assert!(
-            rows.contains(&row.as_str()),
-            "请同步更新 ERRORS.md 中的 {name}"
+            response["x-error-codes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry == name),
+            "请同步更新 OpenAPI 中的 {name} 和 HTTP 状态"
         );
+        if let Some(error) =
+            response["content"]["application/json"]["examples"][name]["value"]["error"].as_object()
+        {
+            assert_eq!(error["message"], details.message);
+            assert_eq!(error["action"], details.action);
+            assert_eq!(error["retryable"], details.retryable);
+        }
 
         if details.status.is_server_error() {
             for stage in ["translation", "proofread"] {

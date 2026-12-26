@@ -42,11 +42,12 @@ def measure(root, report):
 
 
 def scenarios(root, log):
-    cases = re.findall(r"^\| `([\w.:]+)` \|", (root / "COVERAGE.md").read_text(), re.M)
-    errors = re.findall(r"^\| `(\w+)` \|", (root / "ERRORS.md").read_text(), re.M)
+    cases = [item["id"] for item in json.loads((root / "ci/scenarios.json").read_text())]
+    api = json.loads((root / "docs/openapi.json").read_text())
+    errors = api["components"]["schemas"]["Error"]["properties"]["code"]["enum"]
     expected = cases + [f"error.{name}" for name in errors]
     if not cases or not errors or len(expected) != len(set(expected)):
-        raise ValueError("场景或错误清单为空或有重复项，请检查 COVERAGE.md 和 ERRORS.md。")
+        raise ValueError("场景或错误清单为空或有重复项，请检查 ci/scenarios.json 和 docs/openapi.json。")
     passed = set(re.findall(r"^test ([\w:]+) \.\.\. ok$", log, re.M))
     passed.update(re.findall(r"^SCENARIO ([\w.]+)$", log, re.M))
     missing = set(expected) - passed

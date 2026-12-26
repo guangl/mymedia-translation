@@ -4,7 +4,8 @@ import json
 import re
 import shutil
 import tomllib
-from html import escape, unescape
+from html import escape
+from http import HTTPStatus
 from pathlib import Path
 from pprint import pformat
 
@@ -55,11 +56,17 @@ except HTTPError as error:
 def catalog(api):
     rows = []
     codes = {}
-    for row in (ROOT / "ERRORS.md").read_text().splitlines():
-        if not row.startswith("| `"):
-            continue
-        name, status, retry, message, action = [unescape(x.strip()) for x in row.strip("|").split("|")]
-        name = name.strip("`")
+    # The runtime catalog owns the wording. Fail closed if its syntax changes
+    # and any documented status or identifier can no longer be extracted.
+    source = (ROOT / "src/error/mod.rs").read_text().split("catalog! {", 1)[1]
+    entry = re.compile(
+        r'^\s*([A-Z]\w*),\s*([A-Z_]+),\s*(true|false),\s*'
+        r'("(?:[^"\\]|\\.)*"),\s*("(?:[^"\\]|\\.)*");', re.M)
+    for variant, status_name, flag, problem, fix in entry.findall(source):
+        name = re.sub(r"(?<!^)(?=[A-Z])", "_", variant).lower()
+        status = "413" if status_name == "PAYLOAD_TOO_LARGE" else str(HTTPStatus[status_name].value)
+        retry = "是" if flag == "true" else "否"
+        message, action = json.loads(problem), json.loads(fix)
         codes[name] = status
         rows.append(f'<article class="issue" id="{name}" data-retry="{retry}">'
                     f'<div><b>{status}</b><code>{name}</code>'
@@ -88,6 +95,12 @@ def main():
     post = paths["/translate"]["post"]
     issues, count = catalog(api)
     parts = {"errors": issues, "count": str(count), "version": escape(version)}
+    cases = json.loads((ROOT / "ci/scenarios.json").read_text())
+    parts["scenario_count"] = str(count + len(cases))
+    parts["cases"] = "".join(
+        f'<li>{escape(case["description"])}<code>{escape(case["id"])}</code></li>'
+        for case in cases
+    )
     for mode in ["metadata", "subtitle"]:
         for lang in ["curl", "python"]:
             parts[mode + "_" + lang] = sample(post, mode, lang)
@@ -95,6 +108,7 @@ def main():
                                                             ensure_ascii=False, indent=2))
     parts["error_example"] = block("400 Bad Request", json.dumps(
         example(post["responses"]["400"], "invalid_text"), ensure_ascii=False, indent=2))
+    parts["notice"] = escape((DOCS / "NOTICE").read_text().strip())
     parts["health"] = block("cURL", "curl -i http://127.0.0.1:8788/health")
     for key in ("TranslateRequest", "SubtitleContext", "TranslateResponse", "Error"):
         schema = api["components"]["schemas"][key]
@@ -107,7 +121,7 @@ def main():
     if set(re.findall(r'href="#([^"]+)"', html)) - set(re.findall(r'id="([^"]+)"', html)):
         raise ValueError("页面有无法跳转的锚点，请核对目录和章节编号。")
     SITE.mkdir(exist_ok=True, parents=True)
-    for file in ("style.css", "site.js", "openapi.json"):
+    for file in ("style.css", "site.js", "openapi.json", "NOTICE"):
         shutil.copyfile(DOCS / file, SITE / file)
     (SITE / "index.html").write_text(html)
     print(f"API {version} · {len(methods)} 种调用 · {count} 种错误")

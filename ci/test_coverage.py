@@ -1,6 +1,7 @@
 """Exercise the coverage gate with synthetic LLVM reports and test logs."""
 
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -22,8 +23,9 @@ class CoverageGate(unittest.TestCase):
         source.parent.mkdir()
         source.touch()
         (source.parent / "tests.rs").touch()
-        (self.root / "COVERAGE.md").write_text("| `translate::success` | metadata |\n")
-        (self.root / "ERRORS.md").write_text("| `busy` | 429 |\n")
+        (self.root / "ci").mkdir()
+        (self.root / "docs").mkdir()
+        self.catalog()
         self.summary = {
             key: {"covered": n, "count": n, "percent": 100}
             for key, n in (("lines", 4), ("functions", 1), ("branches", 2))
@@ -63,16 +65,19 @@ class CoverageGate(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     verify({"scenarios": hits})
 
+    def catalog(self, workflows=1, codes=1):
+        cases = [{"id": "translate::success"}] * workflows
+        error = {"properties": {"code": {"enum": ["busy"] * codes}}}
+        api = {"components": {"schemas": {"Error": error}}}
+        (self.root / "ci/scenarios.json").write_text(json.dumps(cases))
+        (self.root / "docs/openapi.json").write_text(json.dumps(api))
+
     def test_duplicate_or_empty_catalog(self):
-        for name in ("COVERAGE.md", "ERRORS.md"):
-            path = self.root / name
-            original = path.read_text()
-            for copies in (0, 2):
-                with self.subTest(name=name, copies=copies):
-                    path.write_text(original * copies)
-                    with self.assertRaises(ValueError):
-                        scenarios(self.root, LOG)
-            path.write_text(original)
+        for workflows, codes in ((0, 1), (2, 1), (1, 0), (1, 2)):
+            with self.subTest(workflows=workflows, codes=codes):
+                self.catalog(workflows, codes)
+                with self.assertRaises(ValueError):
+                    scenarios(self.root, LOG)
 
 
 if __name__ == "__main__":

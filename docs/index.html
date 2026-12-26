@@ -18,6 +18,7 @@
   <strong>指南</strong>
   <a href="#start">快速开始</a>
   <a href="#auth">服务地址与鉴权</a>
+  <a href="#install">安装与接入</a>
   <strong>接口</strong>
   <a href="#health"><span class="verb">GET</span> /health</a>
   <a href="#head"><span class="verb head">HEAD</span> /health</a>
@@ -27,6 +28,13 @@
   <strong>排错</strong>
   <a href="#failure">失败响应与重试</a>
   <a href="#errors">错误码速查 <small>@@count@@</small></a>
+  <a href="#troubleshooting">启动排错</a>
+  <strong>开发与维护</strong>
+  <a href="#coverage">测试与覆盖率</a>
+  <a href="#release">并发 CI 与独立发布</a>
+  <a href="#rollback">部署与回滚</a>
+  <a href="#source">代码与文档维护</a>
+  <a href="#notice">署名声明 · NOTICE</a>
 </nav>
 <main>
 <section id="start">
@@ -40,7 +48,21 @@
   <p>默认根地址为 <code>http://127.0.0.1:8788</code>，可通过 <code>MYMEDIA_BIND</code> 调整。示例假设服务运行在本机。跨主机调用时请使用 HTTPS。此站点只提供文档，不接收翻译请求。</p>
   <p>启动服务前设置 <code>MYMEDIA_DEEPSEEK_API_KEY</code> 和 <code>MYMEDIA_TRANSLATION_TOKEN</code>，前者填写模型提供方签发的密钥，后者使用独立的随机令牌。两者均须是无空白的可打印 ASCII 字符。模型密钥只留在服务端。客户端在请求头发送访问令牌。</p>
   <div class="inline"><code>Authorization: Bearer &lt;MYMEDIA_TRANSLATION_TOKEN&gt;</code></div>
-  <p>可通过 <code>MYMEDIA_DEEPSEEK_MODEL</code> 选择模型，默认 <code>deepseek-flash</code>。<a href="https://github.com/guangl/mymedia-translation#单独运行">查看安装和启动命令 ↗</a></p>
+  <p>可通过 <code>MYMEDIA_DEEPSEEK_MODEL</code> 选择模型，默认 <code>deepseek-flash</code>。<a href="#install">查看安装命令 ↓</a></p>
+</section>
+<section id="install">
+  <h2>安装与接入</h2>
+  <p>服务无状态，无需运行片屿、连接数据库或挂载媒体盘。请先通过进程环境或密钥管理工具提供<a href="#auth">两项凭据</a>。从<a href="https://github.com/guangl/mymedia-translation">源码仓库</a>根目录选择一种启动方式。</p>
+  <h3>使用稳定版 Rust</h3>
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>cargo run --locked --release</code></pre></div>
+  <h3>使用 Docker</h3>
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>docker build -t mymedia-translation .
+docker run --rm --read-only -p 127.0.0.1:8788:8788 \
+  -e MYMEDIA_DEEPSEEK_API_KEY -e MYMEDIA_DEEPSEEK_MODEL -e MYMEDIA_TRANSLATION_TOKEN \
+  mymedia-translation</code></pre></div>
+  <p>容器内部监听 <code>0.0.0.0:8788</code>，示例仅将端口发布到宿主机回环地址。也可以使用<a href="#rollback">已发布的镜像</a>。启动后先<a href="#health">检查进程</a>，再发送一批测试文本。</p>
+  <h3>连接片屿</h3>
+  <p>在片屿设置 <code>MYMEDIA_TRANSLATION_URL</code> 和相同的 <code>MYMEDIA_TRANSLATION_TOKEN</code>。地址填片屿所在网络可以访问的服务根地址，片屿会自动追加 <code>/translate</code>。两端都在本机时可填 <code>http://127.0.0.1:8788</code>，同一 Compose 网络中可填 <code>http://translation:8788</code>。</p>
 </section>
 <section id="health">
   <h2><span class="verb">GET</span> /health</h2>
@@ -92,7 +114,80 @@
   <p id="total" role="status">共 @@count@@ 项</p>
   <div id="issues">@@errors@@</div>
 </section>
-<footer><a href="#start">返回顶部 ↑</a><a href="https://github.com/guangl/mymedia-translation/blob/main/ERRORS.md">启动排错 ↗</a><a href="https://github.com/guangl/mymedia-translation/blob/main/RELEASE.md">部署与回滚 ↗</a></footer>
+<section id="troubleshooting">
+  <h2>启动排错</h2>
+  <p>没有 HTTP 响应时查看启动进程的标准错误输出。请勿在日志或反馈中附上密钥、令牌和原文。</p>
+  <dl>
+    <div><dt>无法读取凭据</dt><dd>确认变量设置在翻译进程中。核对密钥和访问令牌是否不同，移除空格、换行和非 ASCII 字符。更新环境变量后重启进程或重新创建容器。</dd></div>
+    <div><dt>端口被占用</dt><dd>停止占用端口的旧进程，或调整 <code>MYMEDIA_BIND</code>，同步修改客户端地址。</dd></div>
+    <div><dt>无法监听地址</dt><dd>检查主机地址、DNS、端口权限和容器端口映射。选择本机接口和可绑定的非特权端口。</dd></div>
+    <div><dt>模型连接初始化失败</dt><dd>检查系统证书、域名解析和网络连接，恢复后重启。</dd></div>
+    <div><dt>进程健康但翻译失败</dt><dd>健康检查不会验证凭据或额度。<code>unauthorized</code> 需要核对客户端令牌，<code>provider_auth</code> 需要核对模型密钥。其他情况可<a href="#errors">按错误码排查</a>。</dd></div>
+  </dl>
+</section>
+<section id="coverage">
+  <h2>测试与覆盖率</h2>
+  <p>在仓库根目录执行 <code>cargo test --locked</code>。测试启动真实的翻译进程，使用本地模拟模型，不需要真实密钥。发布镜像使用稳定版 Rust，禁用模拟模型地址。</p>
+  <p>Linux CI 分别要求可执行行、函数、分支和场景四项覆盖率均为 100%。核对整数计数，拒绝零分母、遗漏的生产源码和未通过的场景。分支覆盖使用固定版 Nightly 和 LLVM，以下命令支持 Linux 与 macOS。</p>
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>rustup toolchain install nightly-2026-12-20 --profile minimal --component llvm-tools-preview
+cargo install cargo-llvm-cov --locked --version 0.8.7
+python3 ci/test_coverage.py
+bash ci/coverage.sh</code></pre></div>
+  <p>检查范围是 <code>src/</code> 中服务代码，排除单元测试文件 <code>tests.rs</code> 和独立测试目录 <code>tests/</code>。分支按该平台 LLVM 插桩的真假出口计算。<a href="https://github.com/guangl/mymedia-translation/actions">最近的运行记录 ↗</a> 提供原始报告 <code>coverage/llvm.json</code> 和执行日志 <code>coverage/tests.log</code>。</p>
+  <details><summary>验收清单 · 共 @@scenario_count@@ 项</summary>
+    <p>每个<a href="#errors">错误码</a>对应一个独立场景，验证响应状态、字段、处理建议、重试策略和适用的下标。此外逐项核对以下用例。仅统计本次测试通过的用例或断言成功后打印的场景标记。100% 表示这份清单全部通过，不能穷举所有输入或模型行为。</p>
+    <ol class="cases">@@cases@@</ol>
+  </details>
+</section>
+<section id="release">
+  <h2>并发 CI 与独立发布</h2>
+  <p>代码格式、Clippy、Rust 测试、覆盖率、发布规则、文档和两个架构的镜像构建并行执行。拉取请求及推送到 <code>main</code> 都会验证代码。主分支的文档构建通过后可独立部署到 Pages。只有匹配版本号的标签通过全部验证后才会发布翻译服务。</p>
+  <h3>准备版本</h3>
+  <p>同步更新 <code>Cargo.toml</code> 和 <code>docs/openapi.json</code> 的 <code>info.version</code>，执行 <code>cargo check</code> 并核对锁文件。可用 <code>0.1.0</code> 或 <code>0.2.0-rc.1</code>，不要添加 <code>+build</code>。候选版标记为预发布。</p>
+  <p>本地验证需要稳定版 Rust、Bash、Python 3.11+、jq、sha256sum、Docker 和<a href="#coverage">覆盖率工具</a>。按 Docker 引擎架构选择 amd64 或 arm64。脚本用占位密钥验证只读容器的版本、健康检查和鉴权响应。</p>
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>bash ci/version.sh
+python3 ci/test_release.py
+python3 ci/test_coverage.py
+python3 ci/build_site.py
+bash ci/coverage.sh
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+bash ci/image.sh amd64</code></pre></div>
+  <h3>触发发布</h3>
+  <p>提交版本文件，确认目标提交通过检查。以下命令会推送版本标签并触发发布。</p>
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>version=$(bash ci/version.sh) || exit 1
+git tag -a &quot;v$version&quot; -m &quot;MyMedia Translation $version&quot;
+git push origin &quot;refs/tags/v$version&quot;</code></pre></div>
+  <p>发布任务使用 GitHub Actions 令牌，需有 <code>contents: write</code> 和 <code>packages: write</code>。首次发布前检查包授权和版本标签的创建权限，无需个人令牌或模型密钥。</p>
+  <p>发布时复用两个原生 Linux 运行器测试过的镜像。核对提交、版本、架构和摘要后创建 Release 草稿。确认 GHCR 同一版本标签同时包含 AMD64 与 ARM64 后才公开草稿，不更新 <code>latest</code> 镜像标签。</p>
+  <details><summary>发布失败的处理方法</summary><dl><div><dt>标签、清单版本或提交不一致</dt><dd>检查标签指向和 <code>Cargo.toml</code>，确认锁文件已提交。已发布版本有误时递增版本，不要移动原标签。</dd></div>
+<div><dt>格式、静态检查或用例未通过</dt><dd>按失败步骤在本机复现。用 <code>cargo fmt --all</code> 修正格式，处理首个编译或测试错误后重新检查。</dd></div>
+<div><dt>ARM64 任务排队或镜像架构不符</dt><dd>检查仓库可用的 ARM64 Linux 运行器，必要时更换对应的 runner 标签，保留两个架构的测试。</dd></div>
+<div><dt>镜像附件过期、缺失或 SHA-256 不一致</dt><dd>不要加载或发布该文件。重新运行该标签的完整工作流，避免拼接不同运行的附件。</dd></div>
+<div><dt>草稿创建失败</dt><dd>检查远端标签、已有同版本 Release 和仓库写权限。已公开的版本不可覆盖。</dd></div>
+<div><dt>GHCR 登录、上传或多架构清单校验失败</dt><dd>检查包授权、网络和两个架构的上传日志。部分架构标签可能已经可见。核实没有已公开的同版本 Release 后，只删除本次失败的草稿、保留 Git 标签，再重新运行工作流。</dd></div>
+<div><dt>最后一步公开草稿失败</dt><dd>确认相同标签的两个归档、校验文件及 GHCR 多架构清单均已验证。恢复权限后可在 GitHub 发布该草稿。</dd></div></dl></details>
+</section>
+<section id="rollback">
+  <h2>部署与回滚</h2>
+  <p>在线部署可从 <a href="https://github.com/guangl/mymedia-translation/releases">Releases ↗</a> 选择已发布版本。使用 <code>ghcr.io/guangl/mymedia-translation:v&lt;版本号&gt;</code>，私有包须先登录 GHCR。示例中的版本号请按实际发布标签替换。</p>
+  <p>离线部署时，下载同一 Release 中对应架构的 <code>.tar.gz</code> 和 <code>.sha256</code>，在同一目录校验并载入镜像。</p>
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>archive=mymedia-translation-@@version@@-linux-amd64.tar.gz
+sha256sum -c &quot;$archive.sha256&quot; &amp;&amp; docker load -i &quot;$archive&quot;</code></pre></div>
+  <p>本地镜像名为 <code>mymedia-translation:v&lt;版本号&gt;</code>。按<a href="#install">运行配置</a>重建容器并检查 <code>GET /health</code>。回滚时换回上一个已验证标签。独立发版不会更改片屿固定的 Git 子模块提交。</p>
+</section>
+<section id="source">
+  <h2>代码与文档维护</h2>
+  <p><a href="https://github.com/guangl/mymedia-translation/tree/main/src">服务源码 ↗</a> 中，<code>main.rs</code> 负责启动与监听，<code>translate/</code> 校验、翻译和校对，<code>provider/</code> 访问模型，<code>error/</code> 管理错误。<code>tests/http.rs</code> 验证真实进程的接口行为。</p>
+  <p>在 <code>docs/openapi.json</code> 维护接口和示例，页面从服务错误定义读取处理建议，从 <code>ci/scenarios.json</code> 读取测试场景。新增行为时同步添加断言。运行 <code>python3 ci/build_site.py</code>，打开 <code>dist/site/index.html</code> 即可预览。</p>
+</section>
+<section id="notice">
+  <h2>署名声明 · NOTICE</h2>
+  <p>本项目使用 <a href="https://github.com/guangl/mymedia-translation/blob/main/LICENSE">Apache License 2.0 ↗</a>。下面是随镜像分发的署名声明。<a href="NOTICE" download>下载原文 ↓</a></p>
+  <pre class="inline" lang="en">@@notice@@</pre>
+</section>
+<footer><a href="#start">返回顶部 ↑</a><a href="#troubleshooting">启动排错</a><a href="#release">独立发布</a></footer>
 </main>
 </div>
 </body>

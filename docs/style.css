@@ -96,3 +96,11 @@ footer{font-size:14px;padding:30px 0 80px;flex-wrap:wrap}
   dd{margin-top:5px}
 }
 @media(max-width:490px){.brand span{display:none}.issue small{margin-left:0}.actions{gap:13px;font-size:13px}}
+details{margin-top:22px;padding:14px 18px;border:1px solid var(--edge);border-radius:10px}
+summary{font-size:15px;font-weight:600;cursor:pointer;color:var(--green)}
+details[open] summary{margin-bottom:15px}
+.cases{padding-left:1.5em;margin-bottom:0}
+.cases li{padding:9px 0;font-size:14px;border-top:1px solid var(--edge)}
+.cases code{display:block;background:none;padding:0;color:var(--sub)}
+.snippet+p{margin-top:16px}
+@media(min-width:801px) and (max-height:870px){nav{padding:8px 18px 12px 0}nav a{padding:4px 10px}nav strong{padding-top:12px}}

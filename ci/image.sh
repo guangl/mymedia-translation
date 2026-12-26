@@ -18,6 +18,12 @@ if [[ "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$image")" != "linu
   exit 1
 fi
 
+if ! docker run --rm --read-only --network none --entrypoint cat "$image" \
+    /usr/share/doc/mymedia-translation/NOTICE | cmp - docs/NOTICE; then
+  echo '镜像内的署名声明与文档不一致。请检查 Dockerfile 的复制路径和构建上下文。' >&2
+  exit 1
+fi
+
 if [[ "$(docker run --rm --read-only --network none "$image" --version)" != "mymedia-translation $version" ]]; then
   echo '可执行文件版本与 Cargo.toml 不符。请重新构建镜像并核对 --version 输出。' >&2
   exit 1

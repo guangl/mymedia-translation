@@ -2,7 +2,7 @@
 !Cargo.toml
 !Cargo.lock
 !LICENSE
-!NOTICE
+!docs/NOTICE
 !src/
 !src/**
 **/.env*
