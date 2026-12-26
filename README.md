@@ -57,7 +57,7 @@ docker run -d --name mymedia-translation \
   ghcr.io/guangl/mymedia-translation:v0.1.0
 ```
 
-无法访问 GHCR 时，可从 [v0.1.0 Release](https://github.com/guangl/mymedia-translation/releases/tag/v0.1.0) 下载对应架构的 `.tar.gz` 和 `.sha256` 文件，按[离线部署步骤](https://guangl.github.io/mymedia-translation/#rollback)校验后载入。将上面最后一行替换为 `mymedia-translation:v0.1.0`。
+无法访问 GHCR 时，可从 [v0.1.0 Release](https://github.com/guangl/mymedia-translation/releases/tag/v0.1.0) 下载对应架构的 `.tar.gz`，按[离线部署步骤](https://guangl.github.io/mymedia-translation/#rollback)核对 GitHub 提供的摘要并载入镜像。将上面最后一行替换为 `mymedia-translation:v0.1.0`。
 
 **从源码运行**。安装稳定版 Rust，在本仓库根目录执行以下命令。若已启动容器，请先释放同一端口。源码启动会占用前台终端，调用时需在另一个终端提供相同的访问令牌。
 

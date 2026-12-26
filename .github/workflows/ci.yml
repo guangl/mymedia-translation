@@ -160,14 +160,14 @@ jobs:
         run: bash ci/image.sh "${{ matrix.arch }}" inspect
       - name: Check health and authorization in a read-only container
         run: bash ci/image.sh "${{ matrix.arch }}" smoke
-      - name: Export the tested image and checksum
+      - name: Export the tested image
         if: &tag github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
         run: bash ci/image.sh "${{ matrix.arch }}" archive
       - uses: actions/upload-artifact@v7
         if: *tag
         with:
           name: verified-${{ matrix.arch }}
-          path: dist/
+          path: dist/mymedia-translation-*-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 3

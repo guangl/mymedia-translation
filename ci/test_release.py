@@ -1,6 +1,6 @@
 """Run the actual publisher in an isolated PATH with fake Git, Docker and GitHub commands."""
 
-import hashlib
+import gzip
 import shutil
 import subprocess
 import tempfile
@@ -11,12 +11,18 @@ ROOT = Path(__file__).resolve().parents[1]
 GUIDE = "https://guangl.github.io/mymedia-translation/#release"
 MOCK = """#!/bin/bash
 set -eu
+echo "${0##*/} $*" >>"$HOME/actions"
 case "${0##*/} $*" in
   "cargo metadata "*) echo '{"packages":[{"name":"mymedia-translation","version":"0.1.0-rc.1"}]}' ;;
   "git rev-parse HEAD") echo "$GITHUB_SHA" ;;
   "git rev-parse refs/tags/"*) echo "${TAG_COMMIT:-$GITHUB_SHA}" ;;
-  "docker load -i "*linux-amd64.tar.gz) echo amd64 >arch ;;
-  "docker load -i "*linux-arm64.tar.gz) echo arm64 >arch ;;
+  "docker save "*) printf '%s' "$2" ;;
+  "docker load -i "*linux-*.tar.gz)
+    platform=$(cat "$3")
+    case "$platform" in
+      amd64|arm64) echo "$platform" >arch ;;
+      *) exit 1 ;;
+    esac ;;
   "docker image inspect "*)
     printf '[{"Os":"linux","Architecture":"%s","Config":{"Labels":{"org.opencontainers.image.revision":"%s","org.opencontainers.image.version":"0.1.0-rc.1"}}}]' "$(cat arch)" "${IMAGE_COMMIT:-$GITHUB_SHA}" ;;
   "docker login "*) read -r token || test "$token" = fixture; test -z "${LOGIN_FAILED:-}" ;;
@@ -27,10 +33,10 @@ case "${0##*/} $*" in
     else
       echo '{"manifests":[{"platform":{"os":"linux","architecture":"arm64"}},{"platform":{"os":"linux","architecture":"amd64"}}]}'
     fi ;;
+  "gh release create "*) printf '%s\\n' "$@" >"$HOME/release-args" ;;
   "docker tag "*|"docker buildx imagetools create "*|"gh release "*) ;;
   *) exit 2 ;;
 esac
-echo "${0##*/} $*" >>"$HOME/actions"
 """
 
 
@@ -41,7 +47,7 @@ class Release(unittest.TestCase):
         self.root = Path(folder.name)
         (self.root / "dist").mkdir()
         (self.root / "ci").symlink_to(ROOT / "ci")
-        for name in ("bash", "jq", "tr", "cat", "sha256sum"):
+        for name in ("bash", "jq", "tr", "cat", "mkdir", "gzip"):
             (self.root / name).symlink_to(shutil.which(name))
         self.prepare("0.1.0-rc.1")
 
@@ -50,11 +56,11 @@ class Release(unittest.TestCase):
             cmd = self.root / name
             cmd.write_text(MOCK.replace("0.1.0-rc.1", version))
             cmd.chmod(0o700)
+        self.assets = {}
         for arch in ("amd64", "arm64"):
-            self.asset = self.root / "dist" / f"mymedia-translation-{version}-linux-{arch}.tar.gz"
-            self.asset.write_bytes(arch.encode())
-            digest = hashlib.sha256(self.asset.read_bytes()).hexdigest()
-            Path(str(self.asset) + ".sha256").write_text(f"{digest}  {self.asset.name}\n")
+            archive = self.root / "dist" / f"mymedia-translation-{version}-linux-{arch}.tar.gz"
+            archive.write_bytes(arch.encode())
+            self.assets[arch] = archive
 
     def publish(self, *, ok=False, **overrides):
         env = dict(HOME=str(self.root), PATH=str(self.root), GITHUB_EVENT_NAME="push",
@@ -66,12 +72,29 @@ class Release(unittest.TestCase):
         run = subprocess.run(["bash", "ci/publish.sh"], cwd=self.root, env=env,
                              capture_output=True, text=True, timeout=10)
         self.assertEqual(run.returncode == 0, ok, run.stderr)
-        if not ok:
+        if ok:
+            args = (self.root / "release-args").read_text().splitlines()
+            attachments = args[args.index("--notes") + 2:]
+            self.assertCountEqual(attachments, [path.name for path in self.assets.values()])
+            self.assertNotIn(".sha256", log.read_text())
+        else:
             self.assertNotIn("gh release edit", log.read_text())
             self.assertIn(GUIDE, run.stderr)
         return log.read_text()
 
-    def test_rejects_wrong_events_tags_commits_and_archives_before_publication(self):
+    def test_archive_exports_only_the_requested_image(self):
+        version = "0.1.0-rc.1"
+        env = dict(HOME=str(self.root), PATH=str(self.root), IMAGE_VERSION=version,
+                   GITHUB_REF=f"refs/tags/v{version}")
+        for arch, path in self.assets.items():
+            with self.subTest(arch=arch):
+                path.unlink()
+                subprocess.run(["bash", "ci/image.sh", arch, "archive"], cwd=self.root,
+                               env=env, check=True, timeout=10)
+                self.assertEqual(gzip.decompress(path.read_bytes()), f"mymedia-translation:v{version}".encode())
+                self.assertCountEqual(path.parent.iterdir(), self.assets.values())
+
+    def test_rejects_wrong_events_tags_and_commits_before_publication(self):
         for override in [
             {"GITHUB_EVENT_NAME": "pull_request"},
             {"GITHUB_EVENT_NAME": "workflow_dispatch"},
@@ -83,8 +106,18 @@ class Release(unittest.TestCase):
         ]:
             with self.subTest(override):
                 self.assertNotIn("gh release", self.publish(**override))
-        self.asset.write_bytes(b"corrupt")
-        self.assertNotIn("gh release", self.publish())
+
+    def test_rejects_missing_empty_and_corrupt_archives_before_publication(self):
+        archive = self.assets["arm64"]
+        for content in (None, b"", b"corrupt"):
+            with self.subTest(content=content):
+                if content is None:
+                    archive.unlink()
+                else:
+                    archive.write_bytes(content)
+                log = self.publish()
+                self.assertNotIn("gh release", log)
+                self.assertEqual(f"docker load -i {archive.name}" in log, bool(content))
 
     def test_registry_failure_leaves_draft(self):
         for failure in ("LOGIN_FAILED", "PUSH_FAILED", "MISSING_ARM64"):
@@ -99,8 +132,6 @@ class Release(unittest.TestCase):
         self.assertNotIn("--prerelease", log)
         package = "ghcr.io/owner/project:v1.2.3"
         for arch in ["amd64", "arm64"]:
-            filename = f"mymedia-translation-1.2.3-linux-{arch}.tar.gz"
-            self.assertIn(f"{filename} {filename}.sha256", log)
             self.assertIn(f"docker push {package}-{arch}", log)
         self.assertIn(f"docker buildx imagetools create -t {package} {package}-amd64 {package}-arm64", log)
         self.assertLess(log.index(f"docker buildx imagetools inspect --raw {package}"),

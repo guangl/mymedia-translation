@@ -27,9 +27,8 @@ cd dist || fail '缺少发布目录。请检查两个架构的镜像产物是否
 assets=()
 for arch in amd64 arm64; do
   archive="mymedia-translation-$version-linux-$arch.tar.gz"
-  [[ -s "$archive" && -s "$archive.sha256" &&
-    "$(sha256sum "$archive")" == "$(cat "$archive.sha256")" ]] ||
-    fail "$arch 镜像缺失或校验失败。请重新运行两个架构的构建，不要手工替换附件。"
+  [[ -s "$archive" ]] ||
+    fail "$arch 镜像包缺失或为空。请核对归档上传和下载步骤，并重新运行该标签的构建。"
   docker load -i "$archive" || fail "无法加载 $archive。请检查 Docker 磁盘空间并重新下载附件。"
   docker image inspect "$local_image" | jq -e --arg arch "$arch" --arg rev "$GITHUB_SHA" --arg ver "$version" '
     .[0] | .Os == "linux" and .Architecture == $arch and
@@ -38,14 +37,14 @@ for arch in amd64 arm64; do
     fail "$arch 镜像与待发布提交或版本不一致。请重新构建该标签下的镜像。"
   docker tag "$local_image" "$image-$arch" ||
     fail "标记 $arch 镜像失败。请检查本地镜像标签和仓库名称。"
-  assets+=("$archive" "$archive.sha256")
+  assets+=("$archive")
 done
 
 flags=(--draft --verify-tag --title "MyMedia Translation $tag")
 if [[ "$version" == *-* ]]; then
   flags+=(--prerelease --latest=false)
 fi
-notes="多架构镜像 $image。离线部署请下载对应架构的 .tar.gz 和 .sha256，在同一目录校验后执行 docker load -i <文件名>。本地镜像为 $local_image。发布指南见 $guide"
+notes="多架构镜像 $image。离线部署请下载对应架构的 .tar.gz，核对 GitHub 提供的摘要后执行 docker load -i 文件名。本地镜像为 $local_image。发布指南见 $guide"
 gh release create "$tag" "${flags[@]}" --notes "$notes" "${assets[@]}" ||
   fail '创建草稿失败。请检查 contents 写入权限、远端标签、同名 Release 和残留草稿。'
 

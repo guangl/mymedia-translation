@@ -79,8 +79,6 @@ archive_image() {
   mkdir -p dist || fail '无法创建 dist 目录。请检查工作区权限。'
   docker save "$image" | gzip > "dist/$archive" ||
     fail '镜像导出失败。请检查本机镜像标签和可用磁盘空间，再重新归档。'
-  (cd dist && sha256sum "$archive" > "$archive.sha256") ||
-    fail '无法生成校验和。请确认已安装 sha256sum，检查目录权限并重新归档。'
 }
 
 if [[ "$stage" == all || "$stage" == build || "$stage" == inspect ]]; then
