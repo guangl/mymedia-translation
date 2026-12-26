@@ -42,6 +42,19 @@ impl Drop for Server {
 }
 
 #[test]
+fn reports_version_and_rejects_unsupported_options_before_startup() {
+    let version = command().arg("--version").output().unwrap();
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8(version.stdout).unwrap().trim(),
+        concat!("mymedia-translation ", env!("CARGO_PKG_VERSION"))
+    );
+    let invalid = command().arg("--unsupported").output().unwrap();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("--version"));
+}
+
+#[test]
 fn startup_identifies_the_missing_setting_without_printing_credentials() {
     // Keep the address occupied so even a regression cannot block this test on serve().
     let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -159,6 +172,10 @@ async fn http_contract_and_provider_isolation() {
     })
     .await
     .expect("translator did not become ready");
+    let head = client.head(format!("{base}/health")).send().await.unwrap();
+    assert_eq!(head.status(), 204);
+    assert!(head.bytes().await.unwrap().is_empty());
+    println!("SCENARIO http.health");
     let url = format!("{base}/translate");
     let submit = || client.post(&url).bearer_auth("client-secret");
     let batch = |text: &str| submit().json(&json!({"target_language":"zh","texts":[text]}));
@@ -180,6 +197,7 @@ async fn http_contract_and_provider_isolation() {
         error(request, status, code, "request", false).await;
     }
     assert_eq!(calls.load(Ordering::Relaxed), 0);
+    println!("SCENARIO http.reject_before_model");
     let subtitles = json!({
         "target_language": "zh",
         "texts": ["Hello", "Bye"],
@@ -193,6 +211,7 @@ async fn http_contract_and_provider_isolation() {
         json!({"translations":["你好","再见"],"proofread":true})
     );
     assert_eq!(calls.load(Ordering::Relaxed), 2);
+    println!("SCENARIO http.two_pass_subtitles");
     for (input, code, stage, retryable) in [
         ("auth-secret", "provider_auth", "translation", false),
         ("review-secret", "output_count", "proofread", true),
@@ -200,8 +219,34 @@ async fn http_contract_and_provider_isolation() {
         error(batch(input), 502, code, stage, retryable).await;
     }
     assert_eq!(calls.load(Ordering::Relaxed), 5);
-    server.0.kill().unwrap();
-    server.0.wait().unwrap();
+    println!("SCENARIO http.fail_closed");
+    #[cfg(unix)]
+    {
+        assert!(
+            Command::new("kill")
+                .args(["-TERM", &server.0.id().to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
+        timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(status) = server.0.try_wait().unwrap() {
+                    assert!(status.success(), "{status}");
+                    break;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("SIGTERM did not stop the service");
+        println!("SCENARIO shutdown.sigterm");
+    }
+    #[cfg(not(unix))]
+    {
+        server.0.kill().unwrap();
+        server.0.wait().unwrap();
+    }
     let stdout = server.0.stdout.take().unwrap();
     let stderr = server.0.stderr.take().unwrap();
     for log in [
@@ -210,5 +255,6 @@ async fn http_contract_and_provider_isolation() {
     ] {
         assert!(!log.unwrap().contains("-secret"));
     }
+    println!("SCENARIO http.private_logs");
     fixture.abort();
 }

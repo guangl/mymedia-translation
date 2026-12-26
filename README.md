@@ -2,7 +2,7 @@
 
 `mymedia-translation` 提供影视资料和字幕翻译。它接收文本，调用 DeepSeek 初译并逐项校对，按请求顺序返回结果。服务无状态，无需启动片屿、连接数据库或挂载媒体目录。成功的一批会调用模型两次，按模型用量计费。
 
-[错误码和处理建议](ERRORS.md) · [独立发布和回滚](RELEASE.md) · [持续集成](.github/workflows/ci.yml)
+[错误码和处理建议](ERRORS.md) · [独立发布和回滚](RELEASE.md) · [持续集成](.github/workflows/ci.yml) · [覆盖率与验收场景](COVERAGE.md)
 
 ## 单独运行
 

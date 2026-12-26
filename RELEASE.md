@@ -10,6 +10,8 @@
 ```sh
 bash ci/version.sh
 python3 ci/test_release.py
+python3 ci/test_coverage.py
+bash ci/coverage.sh
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
@@ -28,7 +30,7 @@ git push origin "refs/tags/v$version"
 
 ## CI 做了什么
 
-[工作流](.github/workflows/ci.yml)先验证版本、代码和测试，再分别在两个原生 Linux 运行器构建并验证镜像。发版任务从本次运行下载两个镜像，重新核对标签提交、文件摘要、镜像架构、版本和提交标记。所有核对通过后才创建 Release 草稿。上传 GHCR 并确认一个版本标签同时包含 AMD64、ARM64 后才公开草稿。不会重建镜像或更新 `latest` 镜像标签。
+[工作流](.github/workflows/ci.yml)先验证版本、代码和测试，再分别在两个原生 Linux 运行器构建并验证镜像。发布还需要通过[覆盖率检查](COVERAGE.md)，行、函数、分支和清单场景都须达到 100%。覆盖率工具的安装方法见该文档。发版任务从本次运行下载两个镜像，重新核对标签提交、文件摘要、镜像架构、版本和提交标记。所有核对通过后才创建 Release 草稿。上传 GHCR 并确认一个版本标签同时包含 AMD64、ARM64 后才公开草稿。不会重建镜像或更新 `latest` 镜像标签。
 
 仅发布任务需要 `contents: write` 和 `packages: write`。使用 Actions 提供的令牌，无需配置模型密钥或个人令牌。首次发布前，请确认仓库允许这两项权限，并限制版本标签的创建者。已有同名 GHCR 包时，应为该仓库授予包的 Actions 写入权限。
 

@@ -20,12 +20,36 @@ jobs:
         run: |
           bash ci/version.sh
           python3 ci/test_release.py
+          python3 ci/test_coverage.py
       - name: Check formatting, lint and run offline model fixtures
         run: |
           rustup component add rustfmt clippy
           cargo fmt --all --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+
+  coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/cargo-llvm-cov
+          key: llvm-cov-${{ runner.os }}-${{ runner.arch }}-0.8.7
+      - name: Install the pinned branch coverage toolchain
+        run: |
+          rustup toolchain install nightly-2026-12-20 --profile minimal --component llvm-tools-preview
+          command -v cargo-llvm-cov || cargo install cargo-llvm-cov --locked --version 0.8.7
+      - name: Require complete line, function, branch and scenario coverage
+        run: bash ci/coverage.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: service-coverage
+          path: coverage/
+          retention-days: 7
 
   image:
     needs: check
@@ -53,7 +77,7 @@ jobs:
           retention-days: 3
 
   publish:
-    needs: [check, image]
+    needs: [check, coverage, image]
     if: success() && github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     concurrency: release-${{ github.ref }}

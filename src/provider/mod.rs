@@ -3,8 +3,6 @@
 use crate::error::Code;
 use reqwest::{Client, Response, StatusCode, Url};
 use serde_json::{Value, json};
-#[cfg(debug_assertions)]
-use std::env;
 use std::time::Duration;
 
 #[cfg(test)]
@@ -25,24 +23,22 @@ impl Model {
         } else {
             model
         };
-        #[cfg(debug_assertions)]
-        if let Some(port) = env::var("MYMEDIA_DEEPSEEK_TEST_PORT")
-            .ok()
-            .and_then(|value| value.trim().parse::<u16>().ok())
-        {
-            return Self {
-                endpoint: Url::parse(&format!("http://127.0.0.1:{port}/chat/completions"))
-                    .expect("valid loopback URL"),
-                model,
-                api_key: "fixture".into(),
-            };
-        }
         Self {
             endpoint: Url::parse("https://api.deepseek.com/chat/completions")
                 .expect("valid DeepSeek URL"),
             model,
             api_key: key,
         }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn with_test_port(mut self, value: Option<String>) -> Self {
+        if let Some(port) = value.and_then(|s| s.trim().parse::<u16>().ok()) {
+            self.endpoint = Url::parse(&format!("http://127.0.0.1:{port}/chat/completions"))
+                .expect("valid loopback URL");
+            self.api_key = "fixture".into();
+        }
+        self
     }
 
     pub(crate) async fn complete(

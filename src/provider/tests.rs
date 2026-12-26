@@ -1,10 +1,10 @@
-use super::{Model, completion, model_error, status_error};
+use super::{MAX_RESPONSE, Model, completion, model_error, status_error};
 use crate::error::Code;
 use axum::{Json, Router, http::HeaderMap, routing::post};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use std::time::Duration;
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, time::timeout};
 
 #[test]
 fn classifies_http_failures_without_forwarding_provider_messages() {
@@ -36,6 +36,7 @@ fn classifies_http_failures_without_forwarding_provider_messages() {
         assert!(model_error(body.as_bytes()));
     }
     assert!(!model_error(b"gateway error"));
+    assert!(!model_error(br#"{"error":{}}"#));
     assert!(!model_error(
         br#"{"error":{"message":"invalid model input"}}"#
     ));
@@ -53,6 +54,10 @@ fn never_accepts_partial_or_filtered_text_as_a_completion() {
         assert_eq!(completion(body.to_string().as_bytes()), Err(expected));
     }
     assert_eq!(completion(b"{"), Err(Code::ProviderInvalidJson));
+    assert_eq!(
+        completion(br#"{"choices":[{"message":{"content":"{}"}}]}"#).unwrap(),
+        "{}"
+    );
     assert_eq!(completion(br#"{"choices":[]}"#), Err(Code::ProviderEmpty));
     assert_eq!(
         completion(br#"{"choices":[{"message":{"content":" "}}]}"#),
@@ -106,4 +111,134 @@ async fn isolates_invalid_model_and_request_timeout() {
 fn empty_selection_uses_the_default_model() {
     let model = Model::deepseek("fixture".into(), String::new());
     assert_eq!(model.model, "deepseek-flash");
+    let selected = Model::deepseek("fixture".into(), "custom-model".into());
+    assert_eq!(selected.model, "custom-model");
+}
+
+#[tokio::test]
+async fn distinguishes_invalid_headers_from_an_unreachable_provider() {
+    // Resolve locally to no addresses, without relying on OS connection refusal.
+    let client = Client::builder()
+        .no_proxy()
+        .resolve_to_addrs("provider.invalid", &[])
+        .build()
+        .unwrap();
+    for (key, expected) in [
+        ("invalid\nkey", Code::ProviderAuth),
+        ("valid", Code::ProviderUnavailable),
+    ] {
+        let model = Model {
+            endpoint: "http://provider.invalid/".parse().unwrap(),
+            model: "test".into(),
+            api_key: key.into(),
+        };
+        assert_eq!(
+            model
+                .complete(&client, "x", json!({}), 42, Duration::from_secs(3))
+                .await,
+            Err(expected)
+        );
+    }
+}
+
+// A socket fixture can disconnect before headers, send an incomplete body,
+// or leave the body open until the request deadline.
+async fn exchange(reply: &[u8], hold_open: bool) -> Result<String, Code> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model = Model {
+        endpoint: format!("http://{}/", listener.local_addr().unwrap())
+            .parse()
+            .unwrap(),
+        model: "test".into(),
+        api_key: "fixture".into(),
+    };
+    let client = Client::builder().no_proxy().build().unwrap();
+    let server = async {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        let mut buf = [0; 1024];
+        loop {
+            socket.readable().await.unwrap();
+            match socket.try_read(&mut buf) {
+                Ok(0) => panic!("provider request incomplete"),
+                Ok(n) => request.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(e) => panic!("{e}"),
+            }
+            if let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n")
+                && serde_json::from_slice::<Value>(&request[end + 4..]).is_ok()
+            {
+                break;
+            }
+        }
+        let mut sent = 0;
+        while sent < reply.len() {
+            socket.writable().await.unwrap();
+            match socket.try_write(&reply[sent..]) {
+                Ok(0) => panic!("provider connection closed"),
+                Ok(n) => sent += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        hold_open.then_some(socket)
+    };
+    let deadline = if hold_open {
+        Duration::from_millis(750)
+    } else {
+        Duration::from_secs(3)
+    };
+    let (result, connection) = tokio::join!(
+        model.complete(&client, "x", json!({}), 42, deadline),
+        timeout(Duration::from_secs(5), server)
+    );
+    let _socket = connection.expect("provider socket fixture timed out");
+    result
+}
+
+#[tokio::test]
+async fn rejects_broken_or_oversized_responses_and_stalled_bodies() {
+    let short = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n{";
+    assert_eq!(exchange(b"", false).await, Err(Code::ProviderRead));
+    assert_eq!(exchange(short, false).await, Err(Code::ProviderRead));
+    assert_eq!(exchange(short, true).await, Err(Code::ProviderTimeout));
+    let body = r#"{"choices":[{"message":{"content":"ok"}}]}"#;
+    for (size, expected) in [
+        (MAX_RESPONSE, Ok("ok".to_owned())),
+        (MAX_RESPONSE + 1, Err(Code::ProviderTooLarge)),
+    ] {
+        let padding = " ".repeat(size - body.len());
+        let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n{body}{padding}");
+        assert_eq!(exchange(reply.as_bytes(), false).await, expected);
+    }
+}
+
+#[tokio::test]
+async fn preserves_status_when_an_error_body_is_missing_or_invalid() {
+    for response in [
+        "HTTP/1.1 400 Bad Request\r\nContent-Length: 8\r\n\r\n{",
+        "HTTP/1.1 422 Invalid\r\nContent-Length: 2\r\n\r\n{}",
+    ] {
+        assert_eq!(
+            exchange(response.as_bytes(), false).await,
+            Err(Code::ProviderRejected)
+        );
+    }
+    let missing = r#"{"error":{"code":"model_not_found"}}"#;
+    let response = format!(
+        "HTTP/1.1 422 Invalid\r\nContent-Length: {}\r\n\r\n{missing}",
+        missing.len()
+    );
+    assert_eq!(
+        exchange(response.as_bytes(), false).await,
+        Err(Code::ProviderModel)
+    );
+    assert_eq!(
+        exchange(
+            b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n",
+            false
+        )
+        .await,
+        Err(Code::ProviderUnavailable)
+    );
 }
