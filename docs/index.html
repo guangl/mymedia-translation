@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="MyMedia 翻译服务中文 API 手册。查询鉴权、元数据与字幕翻译、校对、错误原因和重试策略。">
+  <title>翻译服务 API · MyMedia</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+<header><div class="rail">
+  <a class="brand" href="#start"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="currentColor"/><path d="M7 10h13m-7-3v3m-4 3q3 6 8 7m0-10q0 6-10 11m9 5 5-13 6 13m-9-4h7" stroke="white" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>MyMedia <span>翻译服务</span></a>
+  <div class="links"><a href="openapi.json" download>OpenAPI ↓</a><a href="https://github.com/guangl/mymedia-translation">GitHub ↗</a></div>
+</div></header>
+<div class="rail layout">
+<nav aria-label="文档目录">
+  <strong>指南</strong>
+  <a href="#start">快速开始</a>
+  <a href="#auth">服务地址与鉴权</a>
+  <strong>接口</strong>
+  <a href="#health"><span class="verb">GET</span> /health</a>
+  <a href="#head"><span class="verb head">HEAD</span> /health</a>
+  <a href="#translate"><span class="verb post">POST</span> /translate</a>
+  <a href="#examples">元数据与字幕示例</a>
+  <a href="#reply">成功响应</a>
+  <strong>排错</strong>
+  <a href="#failure">失败响应与重试</a>
+  <a href="#errors">错误码速查 <small>@@count@@</small></a>
+</nav>
+<main>
+<section id="start">
+  <div class="eyebrow">HTTP API <span>/</span> v@@version@@</div>
+  <h1>翻译服务 API</h1>
+  <p class="lead">按顺序提交影视资料或字幕，一次请求完成初译和校对。返回的每条译文都与原文对应，时间轴和文件由调用方保管。</p>
+  <div class="actions"><a class="primary" href="#examples">查看调用示例 <span>↓</span></a><a href="openapi.json">浏览 OpenAPI 3.1 ↗</a></div>
+</section>
+<section id="auth">
+  <h2>服务地址与鉴权</h2>
+  <p>默认根地址为 <code>http://127.0.0.1:8788</code>，可通过 <code>MYMEDIA_BIND</code> 调整。示例假设服务运行在本机。跨主机调用时请使用 HTTPS。此站点只提供文档，不接收翻译请求。</p>
+  <p>启动服务前设置 <code>MYMEDIA_DEEPSEEK_API_KEY</code> 和 <code>MYMEDIA_TRANSLATION_TOKEN</code>，前者填写模型提供方签发的密钥，后者使用独立的随机令牌。两者均须是无空白的可打印 ASCII 字符。模型密钥只留在服务端。客户端在请求头发送访问令牌。</p>
+  <div class="inline"><code>Authorization: Bearer &lt;MYMEDIA_TRANSLATION_TOKEN&gt;</code></div>
+  <p>可通过 <code>MYMEDIA_DEEPSEEK_MODEL</code> 选择模型，默认 <code>deepseek-flash</code>。<a href="https://github.com/guangl/mymedia-translation#单独运行">查看安装和启动命令 ↗</a></p>
+</section>
+<section id="health">
+  <h2><span class="verb">GET</span> /health</h2>
+  <p>检查 HTTP 进程是否就绪，无需令牌或请求体。成功返回 <code>204 No Content</code>，不调用模型，也不检查密钥和额度。</p>
+  @@health@@
+  <h3 id="head"><span class="verb head">HEAD</span> /health</h3>
+  <p>只取健康检查响应头。使用 <code>curl -I http://127.0.0.1:8788/health</code>，预期同样是 204。</p>
+</section>
+<section id="translate">
+  <h2><span class="verb post">POST</span> /translate</h2>
+  <p>发送 <code>Content-Type: application/json</code> 和 Bearer 令牌。每次成功请求会把文本和必要上下文发送给 DeepSeek 两次，可能产生费用。请勿提交媒体文件、密钥或文件路径。</p>
+  <div class="limits"><div><b>1–24 条</b>每批原文</div><div><b>4,000 字符</b>每条原文</div><div><b>3 批</b>最大并发</div></div>
+  <p>整个 JSON 请求体最多 100,000 字节。待译原文须非空、不能全是空白或含 NUL。字段用途每项最多 64 字节，目标语言代码长度为 2 至 32。</p>
+  <h3>请求字段</h3><dl>@@TranslateRequest@@</dl>
+  <h3>字幕上下文 <code>context</code></h3>
+  <p>可省略或传入 <code>null</code>。每段上下文均须非空、不含 NUL，最多 4,000 字符。结果不包含上下文。</p>
+  <dl>@@SubtitleContext@@</dl>
+</section>
+<section id="examples">
+  <h2>调用示例</h2>
+  <p>在客户端设置环境变量 <code>MYMEDIA_TRANSLATION_TOKEN</code>，与服务端保持一致。选择翻译内容和调用方式，响应示例会同步切换。</p>
+  <div class="switches">
+    <div role="group" aria-label="内容"><button data-mode="metadata" aria-pressed="true">元数据</button><button data-mode="subtitle" aria-pressed="false">字幕</button></div>
+    <div role="group" aria-label="语言"><button data-lang="curl" aria-pressed="true">cURL</button><button data-lang="python" aria-pressed="false">Python</button></div>
+  </div>
+  <div data-sample="metadata_curl">@@metadata_curl@@</div>
+  <div data-sample="subtitle_curl" hidden>@@subtitle_curl@@</div>
+  <div data-sample="metadata_python" hidden>@@metadata_python@@</div>
+  <div data-sample="subtitle_python" hidden>@@subtitle_python@@</div>
+  <h3 id="reply">成功响应</h3>
+  <div data-sample="metadata_reply">@@metadata_reply@@</div>
+  <div data-sample="subtitle_reply" hidden>@@subtitle_reply@@</div>
+  <dl>@@TranslateResponse@@</dl>
+  <p>每条译文最多 8,000 字符。字幕另限 4,000 字节，必须为单行，且不能包含时间箭头 <code>--&gt;</code>。</p>
+</section>
+<section id="failure">
+  <h2>失败响应与重试</h2>
+  <p>失败时服务返回 <code>error</code> 对象，整批不返回部分结果。下例中第二条原文为空白。HEAD 请求没有响应体。</p>
+  @@error_example@@
+  <dl>@@Error@@</dl>
+  <aside>每轮模型请求的时限为元数据 16 秒、字幕 40 秒。客户端请为两轮和网络延迟预留时间。校对失败后重发会重新初译。超时或断流时先核对用量，避免重复计费。收到 429 时至少等待 <code>Retry-After</code> 指定的秒数。</aside>
+</section>
+<section id="errors">
+  <h2>错误码速查</h2>
+  <div class="filters">
+    <input id="search" type="search" aria-label="搜索错误码、状态或关键词" placeholder="搜索错误码、HTTP 状态或关键词">
+    <select id="retry" aria-label="重试策略"><option value="">全部策略</option><option value="是">可有限重试</option><option value="否">停止自动重试</option></select>
+  </div>
+  <p id="total" role="status">共 @@count@@ 项</p>
+  <div id="issues">@@errors@@</div>
+</section>
+<footer><a href="#start">返回顶部 ↑</a><a href="https://github.com/guangl/mymedia-translation/blob/main/ERRORS.md">启动排错 ↗</a><a href="https://github.com/guangl/mymedia-translation/blob/main/RELEASE.md">部署与回滚 ↗</a></footer>
+</main>
+</div>
+</body>
+</html>

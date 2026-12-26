@@ -4,13 +4,14 @@
 
 ## 发布前检查
 
-1. 在 `Cargo.toml` 更新版本，执行 `cargo check` 并核对 `Cargo.lock` 的差异。使用 `0.1.0` 或 `0.2.0-rc.1` 这样的版本。不要带 `+build` 后缀。候选版本会标记为预发布。
+1. 在 `Cargo.toml` 和 `docs/openapi.json` 的 `info.version` 同步更新版本，执行 `cargo check` 并核对 `Cargo.lock` 的差异。使用 `0.1.0` 或 `0.2.0-rc.1` 这样的版本。不要带 `+build` 后缀。候选版本会标记为预发布。
 2. 在仓库根目录运行以下检查。需要稳定版 Rust、Bash、Python 3、jq、sha256sum 和 Docker。发布脚本测试在临时目录内模拟 Git、Docker 和 GitHub，不需要凭据。
 
 ```sh
 bash ci/version.sh
 python3 ci/test_release.py
 python3 ci/test_coverage.py
+python3 ci/build_site.py
 bash ci/coverage.sh
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings

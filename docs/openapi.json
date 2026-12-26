@@ -1,0 +1,713 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MyMedia 翻译服务",
+    "version": "0.1.0",
+    "description": "提供影视元数据和字幕翻译，服务无状态，可独立使用。默认监听本机回环地址，跨主机调用请使用可信网络和 HTTPS。\n\n通用路由错误适用于整个服务。未知路径返回 404（not_found），已知路径收到不支持的方法返回 405（method_not_allowed）。除 HEAD 外，错误响应均使用 ErrorResponse 结构。",
+    "license": {
+      "name": "Apache License 2.0",
+      "identifier": "Apache-2.0"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8788",
+      "description": "默认本机地址，可通过 MYMEDIA_BIND 调整。"
+    }
+  ],
+  "tags": [
+    {
+      "name": "健康检查",
+      "description": "无需鉴权，不消耗模型用量。"
+    },
+    {
+      "name": "翻译",
+      "description": "使用独立的服务令牌提交翻译批次。"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "健康检查"
+        ],
+        "operationId": "getHealth",
+        "summary": "检查翻译服务是否就绪",
+        "description": "无需令牌或请求体。此操作不调用模型，也不验证模型密钥、额度或可用性。",
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "翻译进程已就绪，响应体为空。"
+          }
+        }
+      },
+      "head": {
+        "tags": [
+          "健康检查"
+        ],
+        "operationId": "headHealth",
+        "summary": "通过响应头检查服务是否就绪",
+        "description": "由 GET /health 自动支持。无需令牌或请求体。此操作不调用模型，也不验证模型密钥、额度或可用性。",
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "翻译进程已就绪，响应体为空。"
+          }
+        }
+      }
+    },
+    "/translate": {
+      "post": {
+        "tags": [
+          "翻译"
+        ],
+        "operationId": "translate",
+        "summary": "翻译并校对一批影视元数据或字幕",
+        "description": "先验证 Bearer 令牌，再读取 UTF-8 JSON 并校验参数。每个进程最多同时处理三批。成功的一批会依次调用 DeepSeek 初译和校对，按模型用量计费。元数据每次调用限时 16 秒，字幕每次限时 40 秒。请为两次调用和网络传输预留时间。任何阶段失败时整批返回错误，不返回初译或部分结果。重发会重新执行初译，超时或断线后应先核对模型用量。",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "以 Content-Type: application/json 发送。整个请求体按 UTF-8 序列化后最多 100,000 字节，含 JSON 结构、转义字符及上下文。请仅发送待译文字，不要发送媒体文件、路径或时间轴。",
+          "x-maxBytes": 100000,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranslateRequest"
+              },
+              "examples": {
+                "metadata": {
+                  "summary": "翻译片名和简介",
+                  "value": {
+                    "target_language": "zh-CN",
+                    "texts": [
+                      "Home",
+                      "She finally returns home."
+                    ],
+                    "fields": [
+                      "title",
+                      "summary"
+                    ]
+                  }
+                },
+                "subtitle": {
+                  "summary": "结合前后文翻译两条字幕",
+                  "value": {
+                    "target_language": "zh",
+                    "subtitle": true,
+                    "texts": [
+                      "<i>Yes.</i>",
+                      "Let's go."
+                    ],
+                    "context": {
+                      "previous": [
+                        [
+                          "Ready?",
+                          "准备好了吗？"
+                        ]
+                      ],
+                      "next": [
+                        "Wait for me!"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "全部条目已完成初译和校对。译文按原顺序返回，措辞可能随模型输出而变化。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranslateResponse"
+                },
+                "examples": {
+                  "metadata": {
+                    "summary": "片名和简介的校对结果",
+                    "value": {
+                      "translations": [
+                        "归家",
+                        "她终于回到了家。"
+                      ],
+                      "proofread": true
+                    }
+                  },
+                  "subtitle": {
+                    "summary": "保留样式与条目顺序的字幕",
+                    "value": {
+                      "translations": [
+                        "<i>是的。</i>",
+                        "走吧。"
+                      ],
+                      "proofread": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "JSON 格式错误，或语言、条数、文本、字段、上下文不符合要求。",
+            "x-error-codes": [
+              "invalid_json",
+              "invalid_language",
+              "invalid_count",
+              "invalid_text",
+              "text_too_long",
+              "batch_too_large",
+              "invalid_fields",
+              "invalid_context"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "invalid_text": {
+                    "summary": "待译文本为空白或含空字符。",
+                    "value": {
+                      "error": {
+                        "code": "invalid_text",
+                        "stage": "request",
+                        "index": 1,
+                        "message": "待译文本为空白或含空字符。",
+                        "action": "移除空白条目和 NUL 字符，同步调整对应的 fields。",
+                        "retryable": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "调用令牌缺失、格式错误或不匹配。鉴权先于请求体解析。",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "unauthorized": {
+                    "summary": "翻译服务未收到有效的访问令牌。",
+                    "value": {
+                      "error": {
+                        "code": "unauthorized",
+                        "stage": "request",
+                        "message": "翻译服务未收到有效的访问令牌。",
+                        "action": "使用 Authorization: Bearer <令牌>，核对调用方和服务端的 MYMEDIA_TRANSLATION_TOKEN，修改后重启两端。",
+                        "retryable": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 100,000 字节。",
+            "x-error-codes": [
+              "body_too_large"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "body_too_large": {
+                    "summary": "请求体超过 100,000 字节。",
+                    "value": {
+                      "error": {
+                        "code": "body_too_large",
+                        "stage": "request",
+                        "message": "请求体超过 100,000 字节。",
+                        "action": "缩短上下文或拆分批次，按序列化后的 JSON 字节数计算大小。",
+                        "retryable": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求未声明 JSON 媒体类型。",
+            "x-error-codes": [
+              "unsupported_media_type"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "unsupported_media_type": {
+                    "summary": "请求未声明 JSON 格式。",
+                    "value": {
+                      "error": {
+                        "code": "unsupported_media_type",
+                        "stage": "request",
+                        "message": "请求未声明 JSON 格式。",
+                        "action": "设置 Content-Type: application/json，并以 UTF-8 编码请求体。",
+                        "retryable": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "缺少必填字段、字段类型错误或前文原译对结构错误。",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "summary": "请求缺少必填字段或字段类型错误。",
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "stage": "request",
+                        "message": "请求缺少必填字段或字段类型错误。",
+                        "action": "检查 target_language 字符串、texts 字符串数组、subtitle 布尔值、fields 数组和 context 对象。",
+                        "retryable": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "本进程正在处理三批请求。请按 Retry-After 等待后再试。",
+            "x-error-codes": [
+              "busy"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "busy": {
+                    "summary": "三个并发翻译名额已占满。",
+                    "value": {
+                      "error": {
+                        "code": "busy",
+                        "stage": "request",
+                        "message": "三个并发翻译名额已占满。",
+                        "action": "降低并发，等待至少一秒后逐步延长重试间隔。",
+                        "retryable": true
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "再次提交前至少等待的秒数。当前固定为 1 秒。",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "const": 1
+                },
+                "example": 1
+              }
+            }
+          },
+          "502": {
+            "description": "模型服务报错、响应读取失败或译文校验失败。上游鉴权失败、额度不足及限流也映射为 502，可通过 error.code 区分。",
+            "x-error-codes": [
+              "provider_unavailable",
+              "provider_auth",
+              "provider_quota",
+              "provider_rate_limit",
+              "provider_rejected",
+              "provider_too_large",
+              "provider_read",
+              "provider_invalid_json",
+              "provider_truncated",
+              "provider_empty",
+              "provider_content_filtered",
+              "provider_model",
+              "output_invalid_json",
+              "output_count",
+              "output_invalid_text",
+              "output_markup"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "output_count": {
+                    "summary": "模型返回的编号或条数与原文不一致。",
+                    "value": {
+                      "error": {
+                        "code": "output_count",
+                        "stage": "proofread",
+                        "message": "模型返回的编号或条数与原文不一致。",
+                        "action": "拆分批次后按原有顺序重试，反复失败时人工核对该批文本。",
+                        "retryable": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "初译或校对的模型调用超时，处理结果未知。请先核对用量，避免重复计费。",
+            "x-error-codes": [
+              "provider_timeout"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "provider_timeout": {
+                    "summary": "模型请求超时，处理结果未知。",
+                    "value": {
+                      "error": {
+                        "code": "provider_timeout",
+                        "stage": "translation",
+                        "message": "模型请求超时，处理结果未知。",
+                        "action": "检查模型服务和网络延迟，核实用量后再决定是否缩小批次重试，避免重复计费。",
+                        "retryable": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "发送 Authorization: Bearer <令牌>。令牌取自 MYMEDIA_TRANSLATION_TOKEN，须与服务端完全一致。在导入工具的 Bearer 令牌栏仅填写令牌值，不要填写 DeepSeek 密钥。"
+      }
+    },
+    "schemas": {
+      "TranslateRequest": {
+        "type": "object",
+        "description": "每批共用一个目标语言和一种翻译模式。省略 subtitle 时按影视元数据处理。未知字段会被忽略。",
+        "required": [
+          "target_language",
+          "texts"
+        ],
+        "properties": {
+          "target_language": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 32,
+            "pattern": "^[A-Za-z0-9-]+$",
+            "description": "目标语言标识，仅允许 ASCII 字母、数字和连字符。zh 和 zh-CN 使用简体中文，zh-TW 和 zh-HK 使用对应地区的繁体中文。",
+            "examples": [
+              "zh-CN",
+              "zh-TW",
+              "en-GB"
+            ]
+          },
+          "texts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 24,
+            "items": {
+              "$ref": "#/components/schemas/SourceText"
+            },
+            "description": "按返回顺序排列的待译文字。各项解码后的 UTF-8 字节数合计最多 48,000，不含 fields 和 context。字幕模式下每个元素对应一条字幕。",
+            "x-maxTotalBytes": 48000
+          },
+          "subtitle": {
+            "type": "boolean",
+            "default": false,
+            "description": "设为 true 翻译字幕并参考 context。默认翻译元数据并参考 fields。"
+          },
+          "fields": {
+            "type": "array",
+            "default": [],
+            "maxItems": 24,
+            "description": "元数据中各条文字的用途，例如 title 或 summary。可省略或传空数组。非空时必须与 texts 等长且按下标对应。字幕模式也会校验此字段，但不会把它发送给模型。",
+            "items": {
+              "type": "string",
+              "maxLength": 64,
+              "x-maxBytes": 64,
+              "description": "每个字段名按 UTF-8 编码最多 64 字节。"
+            },
+            "examples": [
+              [
+                "title",
+                "summary"
+              ]
+            ]
+          },
+          "context": {
+            "$ref": "#/components/schemas/SubtitleContext",
+            "description": "用于字幕消歧的上下文。省略或传 null 时前后文均为空。元数据模式也会校验此字段，但不会把它发送给模型。",
+            "default": null
+          }
+        }
+      },
+      "SourceText": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000,
+        "pattern": "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]",
+        "not": {
+          "pattern": "\\u0000"
+        },
+        "description": "单条待译文字或上下文片段。最多 4,000 个 Unicode 字符，不能全为空白或含 NUL。长度包括首尾空白。"
+      },
+      "SubtitleContext": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "description": "仅供理解字幕语境，前后文不占用 texts 条数和字节限额，也不会出现在返回结果中。",
+        "properties": {
+          "previous": {
+            "type": "array",
+            "default": [],
+            "maxItems": 3,
+            "description": "最多三对前文，每对依次为原文和已确认的译文。",
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "$ref": "#/components/schemas/SourceText"
+              },
+              "description": "固定长度为 2 的数组，位置 0 为原文，位置 1 为译文。"
+            },
+            "examples": [
+              [
+                [
+                  "Ready?",
+                  "准备好了吗？"
+                ]
+              ]
+            ]
+          },
+          "next": {
+            "type": "array",
+            "default": [],
+            "maxItems": 2,
+            "items": {
+              "$ref": "#/components/schemas/SourceText"
+            },
+            "description": "最多两条后文原文。",
+            "examples": [
+              [
+                "Wait for me!"
+              ]
+            ]
+          }
+        }
+      },
+      "TranslateResponse": {
+        "type": "object",
+        "required": [
+          "translations",
+          "proofread"
+        ],
+        "properties": {
+          "translations": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 24,
+            "description": "与 texts 等长，按下标一一对应。译文保留原有的 i、u、b、font、s、br 样式标签和 ASS 控制码及其顺序。",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8000,
+              "pattern": "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]",
+              "not": {
+                "pattern": "\\u0000"
+              },
+              "description": "每条译文会去除首尾空白，最多 8,000 个 Unicode 字符。字幕每条还须限制在 4,000 个 UTF-8 字节内，且不含回车、换行或时间码箭头 -->。"
+            }
+          },
+          "proofread": {
+            "type": "boolean",
+            "const": true,
+            "description": "成功时恒为 true，表示整批已完成校对。"
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/Error"
+          }
+        },
+        "description": "失败时返回统一的错误对象。HEAD 请求按 HTTP 语义不包含响应体。"
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "code",
+          "stage",
+          "message",
+          "action",
+          "retryable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "供程序判断的错误码。请用该字段区分同一 HTTP 状态下的不同原因。",
+            "enum": [
+              "unauthorized",
+              "not_found",
+              "method_not_allowed",
+              "unsupported_media_type",
+              "body_too_large",
+              "invalid_json",
+              "invalid_request",
+              "invalid_language",
+              "invalid_count",
+              "invalid_text",
+              "text_too_long",
+              "batch_too_large",
+              "invalid_fields",
+              "invalid_context",
+              "busy",
+              "provider_timeout",
+              "provider_unavailable",
+              "provider_auth",
+              "provider_quota",
+              "provider_rate_limit",
+              "provider_rejected",
+              "provider_too_large",
+              "provider_read",
+              "provider_invalid_json",
+              "provider_truncated",
+              "provider_empty",
+              "provider_content_filtered",
+              "provider_model",
+              "output_invalid_json",
+              "output_count",
+              "output_invalid_text",
+              "output_markup"
+            ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "request",
+              "translation",
+              "proofread"
+            ],
+            "description": "request 表示路由、鉴权、参数或并发检查，translation 表示初译，proofread 表示校对。"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23,
+            "description": "能够定位到具体条目时才返回。指向请求 texts 中的原始下标，从 0 开始。"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "description": "面向操作者的中文错误原因。"
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "description": "针对当前错误的处理建议。"
+          },
+          "retryable": {
+            "type": "boolean",
+            "description": "仅在 true 时考虑有限次数的自动重试，并逐步延长等待时间。若为 false，先按 action 排查。"
+          }
+        }
+      }
+    },
+    "responses": {
+      "NotFound": {
+        "description": "通用 404。请求路径不存在。",
+        "x-error-codes": [
+          "not_found"
+        ],
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "examples": {
+              "not_found": {
+                "summary": "请求路径不存在。",
+                "value": {
+                  "error": {
+                    "code": "not_found",
+                    "stage": "request",
+                    "message": "请求路径不存在。",
+                    "action": "检查反向代理路径前缀，使用 GET /health 或 POST /translate。",
+                    "retryable": false
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "MethodNotAllowed": {
+        "description": "通用 405。当前路径不支持所用的 HTTP 方法。",
+        "x-error-codes": [
+          "method_not_allowed"
+        ],
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "examples": {
+              "method_not_allowed": {
+                "summary": "该路径不支持当前 HTTP 方法。",
+                "value": {
+                  "error": {
+                    "code": "method_not_allowed",
+                    "stage": "request",
+                    "message": "该路径不支持当前 HTTP 方法。",
+                    "action": "健康检查用 GET，翻译请求用 POST。",
+                    "retryable": false
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

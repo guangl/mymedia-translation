@@ -2,7 +2,7 @@
 
 `mymedia-translation` 提供影视资料和字幕翻译。它接收文本，调用 DeepSeek 初译并逐项校对，按请求顺序返回结果。服务无状态，无需启动片屿、连接数据库或挂载媒体目录。成功的一批会调用模型两次，按模型用量计费。
 
-[错误码和处理建议](ERRORS.md) · [独立发布和回滚](RELEASE.md) · [持续集成](.github/workflows/ci.yml) · [覆盖率与验收场景](COVERAGE.md)
+[在线 API 手册](https://guangl.github.io/mymedia-translation/) · [OpenAPI 3.1](https://guangl.github.io/mymedia-translation/openapi.json) · [错误码和处理建议](ERRORS.md) · [独立发布和回滚](RELEASE.md) · [持续集成](.github/workflows/ci.yml) · [覆盖率与验收场景](COVERAGE.md)
 
 ## 单独运行
 
@@ -25,7 +25,7 @@ docker run --rm --read-only -p 127.0.0.1:8788:8788 \
 
 ## HTTP 接口
 
-`GET /health` 无需鉴权，进程就绪返回 204。此检查不会调用模型或核验额度。
+`GET /health` 和 `HEAD /health` 无需鉴权，进程就绪返回 204。此检查不会调用模型或核验额度。
 
 `POST /translate` 接受 JSON。客户端用 `Authorization: Bearer <令牌>` 鉴权。元数据可用 `fields` 指明每段文字的用途。
 
@@ -90,3 +90,8 @@ curl --fail-with-body http://127.0.0.1:8788/translate \
 - [DeepSeek 模型请求及响应分类](src/provider/mod.rs)
 - [错误码和返回结构](src/error/mod.rs)
 - [进程级接口回归](tests/http.rs)
+
+
+## 维护 API 文档
+
+更新 [OpenAPI](docs/openapi.json)、[页面模板](docs/index.html) 和错误表后，使用 Python 3.11 或更新版本执行 `python3 ci/build_site.py`。打开 `dist/site/index.html` 即可预览。推送到 main 后，[Pages 工作流](.github/workflows/pages.yml)核对接口、版本和错误码，生成并部署静态文档。页面不会连接模型或读取用户的令牌。

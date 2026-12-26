@@ -21,6 +21,7 @@ jobs:
           bash ci/version.sh
           python3 ci/test_release.py
           python3 ci/test_coverage.py
+          python3 ci/build_site.py
       - name: Check formatting, lint and run offline model fixtures
         run: |
           rustup component add rustfmt clippy
