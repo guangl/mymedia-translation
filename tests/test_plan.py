@@ -2,7 +2,7 @@
 
 import unittest
 
-from plan import ALL, select
+from ci.plan import ALL, select
 
 MAIN = "refs/heads/main"
 PR = "refs/pull/17/merge"
@@ -38,20 +38,22 @@ class Plan(unittest.TestCase):
             "docs/site.js": {"docs", "js"},
             "docs/NOTICE": {"docs", "images"},
             "docs/openapi.json": {"docs", "tests", "clippy"},
+            "src/rpc.proto": RUST_TESTS | {"images", "docs"},
+            "src/rpc.bin": RUST_TESTS | {"images"},
             "src/main.rs": RUST_TESTS | {"images"},
             "src/translate/proofread.rs": RUST_TESTS | {"images"},
             "src/error/mod.rs": RUST_TESTS | {"images", "docs"},
-            "src/tests.rs": RUST_TESTS,
-            "src/error/tests.rs": RUST_TESTS,
+            "tests/unit/tests.rs": RUST_TESTS,
+            "tests/unit/error/tests.rs": RUST_TESTS,
             "tests/http.rs": RUST_TESTS,
             "ci/build_site.py": {"docs"},
             "ci/image.sh": {"images"},
             "ci/check_coverage.py": {"tests", "gate"},
             "ci/coverage.sh": {"tests"},
-            "ci/test_plan.py": {"plan"},
-            "ci/test_release.py": {"release"},
+            "tests/test_plan.py": {"plan"},
+            "tests/test_release.py": {"release"},
             "ci/publish.sh": {"release"},
-            "ci/test_coverage.py": {"gate"},
+            "tests/test_coverage.py": {"gate"},
             "ci/scenarios.json": {"docs", "tests"},
         }
         for path, jobs in cases.items():
@@ -61,7 +63,7 @@ class Plan(unittest.TestCase):
 
     def test_mixed_changes_schedule_each_job_once(self):
         paths = ["docs/site.js", "docs/style.css", "ci/scenarios.json", "tests/http.rs",
-                 "ci/test_coverage.py", "ci/publish.sh", "ci/test_release.py"]
+                 "tests/test_coverage.py", "ci/publish.sh", "tests/test_release.py"]
         expected = RUST_TESTS | {"docs", "js", "gate", "release"}
         for changes in (paths, paths[::-1], paths * 2):
             with self.subTest(changes=changes):

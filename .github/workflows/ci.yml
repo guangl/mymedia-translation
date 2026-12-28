@@ -108,7 +108,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - *checkout
-      - run: python3 ci/test_plan.py
+      - run: python3 -m unittest discover -s tests -p test_plan.py
 
   release-guard:
     needs: plan
@@ -116,7 +116,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - *checkout
-      - run: python3 ci/test_release.py
+      - run: python3 -m unittest discover -s tests -p test_release.py
 
   coverage-guard:
     needs: plan
@@ -124,7 +124,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - *checkout
-      - run: python3 ci/test_coverage.py
+      - run: python3 -m unittest discover -s tests -p test_coverage.py
 
   version:
     needs: plan

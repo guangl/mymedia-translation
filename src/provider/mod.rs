@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 #[cfg(test)]
+#[path = "../../tests/unit/provider/tests.rs"]
 mod tests;
 
 const MAX_RESPONSE: usize = 256 * 1024;

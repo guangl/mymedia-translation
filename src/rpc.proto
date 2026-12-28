@@ -1,0 +1,25 @@
+syntax = "proto3";
+package mymedia.translation.v1;
+
+service TranslationService {
+  rpc Translate(TranslateRequest) returns (TranslateResponse);
+}
+message Previous { string original = 1; string translation = 2; }
+message Context { repeated Previous previous = 1; repeated string next = 2; }
+message TranslateRequest {
+  string target_language = 1;
+  repeated string texts = 2;
+  bool subtitle = 3;
+  repeated string fields = 4;
+  Context context = 5;
+}
+message TranslateResponse {
+  repeated string translations = 1;
+  bool proofread = 2;
+}
+message TranslationFailure {
+  string code = 1;
+  string stage = 2;
+  optional uint32 index = 3;
+  bool retryable = 4;
+}

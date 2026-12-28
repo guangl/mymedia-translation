@@ -3,9 +3,11 @@ use reqwest::{Client, ClientBuilder, redirect::Policy};
 use std::{env, io, process::ExitCode};
 use tokio::{net::TcpListener, signal};
 
+connectrpc::include_generated!();
 mod error;
 mod provider;
 #[cfg(test)]
+#[path = "../tests/unit/tests.rs"]
 mod tests;
 mod translate;
 
@@ -87,7 +89,7 @@ fn address_error(_: io::Error) -> &'static str {
 }
 
 fn serve_error(_: io::Error) -> String {
-    "HTTP 服务异常停止。请检查监听端口、网络和系统资源后重启。".into()
+    "翻译服务异常停止。请检查监听端口、网络和系统资源后重启。".into()
 }
 
 async fn run() -> Result<(), String> {

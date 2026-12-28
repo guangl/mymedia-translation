@@ -22,7 +22,7 @@
   <strong>接口</strong>
   <a href="#health"><span class="verb">GET</span> /health</a>
   <a href="#head"><span class="verb head">HEAD</span> /health</a>
-  <a href="#translate"><span class="verb post">POST</span> /translate</a>
+  <a href="#translate"><span class="verb post">POST</span> Translate</a>
   <a href="#examples">元数据与字幕示例</a>
   <a href="#reply">成功响应</a>
   <strong>排错</strong>
@@ -38,7 +38,7 @@
 </nav>
 <main>
 <section id="start">
-  <div class="eyebrow">HTTP API <span>/</span> v@@version@@</div>
+  <div class="eyebrow">ConnectRPC <span>/</span> v@@version@@</div>
   <h1>翻译服务 API</h1>
   <p class="lead">按顺序提交影视资料或字幕，一次请求完成初译和校对。返回的每条译文都与原文对应，时间轴和文件由调用方保管。</p>
   <div class="actions"><a class="primary" href="#examples">查看调用示例 <span>↓</span></a><a href="openapi.json">浏览 OpenAPI 3.1 ↗</a></div>
@@ -61,7 +61,7 @@
   ghcr.io/guangl/mymedia-translation:latest</code></pre></div>
   <p>容器内部监听 <code>0.0.0.0:8788</code>，示例仅将端口发布到宿主机回环地址。镜像默认跟随最新正式版，也可以<a href="#rollback">指定版本或离线安装</a>。启动后先<a href="#health">检查进程</a>，再发送一批测试文本。</p>
   <h3>连接片屿</h3>
-  <p>在片屿设置 <code>MYMEDIA_TRANSLATION_URL</code> 和相同的 <code>MYMEDIA_TRANSLATION_TOKEN</code>。地址填片屿所在网络可以访问的服务根地址，片屿会自动追加 <code>/translate</code>。两端都在本机时可填 <code>http://127.0.0.1:8788</code>，同一 Compose 网络中可填 <code>http://translation:8788</code>。</p>
+  <p>在片屿设置 <code>MYMEDIA_TRANSLATION_URL</code> 和相同的 <code>MYMEDIA_TRANSLATION_TOKEN</code>。地址填片屿所在网络可以访问的服务根地址，片屿会自动追加 <code>/mymedia.translation.v1.TranslationService/Translate</code>。两端都在本机时可填 <code>http://127.0.0.1:8788</code>，同一 Compose 网络中可填 <code>http://translation:8788</code>。</p>
 </section>
 <section id="health">
   <h2><span class="verb">GET</span> /health</h2>
@@ -71,10 +71,10 @@
   <p>只取健康检查响应头。使用 <code>curl -I http://127.0.0.1:8788/health</code>，预期同样是 204。</p>
 </section>
 <section id="translate">
-  <h2><span class="verb post">POST</span> /translate</h2>
-  <p>发送 <code>Content-Type: application/json</code> 和 Bearer 令牌。每次成功请求会把文本和必要上下文发送给 DeepSeek 两次，可能产生费用。请勿提交媒体文件、密钥或文件路径。</p>
+  <h2><span class="verb post">POST</span> Translate</h2>
+  <p>按 <a href="rpc.proto">Protobuf 契约</a> 调用一元方法 <code>/mymedia.translation.v1.TranslationService/Translate</code>，携带 Bearer 令牌和 <code>Connect-Protocol-Version: 1</code>。片屿使用 <code>application/proto</code>，下面的调试示例用 <code>application/json</code>。每次成功请求会把文本和必要上下文发送给 DeepSeek 两次，可能产生费用。请勿提交媒体文件、密钥或文件路径。</p>
   <div class="limits"><div><b>1–24 条</b>每批原文</div><div><b>4,000 字符</b>每条原文</div><div><b>3 批</b>最大并发</div></div>
-  <p>整个 JSON 请求体最多 100,000 字节。待译原文须非空、不能全是空白或含 NUL。字段用途每项最多 64 字节，目标语言代码长度为 2 至 32。</p>
+  <p>整个请求体最多 100,000 字节。待译原文须非空、不能全是空白或含 NUL。字段用途每项最多 64 字节，目标语言代码长度为 2 至 32。</p>
   <h3>请求字段</h3><dl>@@TranslateRequest@@</dl>
   <h3>字幕上下文 <code>context</code></h3>
   <p>可省略或传入 <code>null</code>。每段上下文均须非空、不含 NUL，最多 4,000 字符。结果不包含上下文。</p>
@@ -99,10 +99,10 @@
 </section>
 <section id="failure">
   <h2>失败响应与重试</h2>
-  <p>失败时服务返回 <code>error</code> 对象，整批不返回部分结果。下例中第二条原文为空白。HEAD 请求没有响应体。</p>
+  <p>失败时整批不返回译文。Connect 错误中的 <code>message</code> 提供处理建议。将 <code>details</code> 中类型为 <code>mymedia.translation.v1.TranslationFailure</code> 的 <code>value</code> 按无填充 Base64 解码，再按契约解析 Protobuf 字段。协议错误可能没有业务详情。下例中第二条原文为空白。</p>
   @@error_example@@
   <dl>@@Error@@</dl>
-  <aside>每轮模型请求的时限为元数据 16 秒、字幕 40 秒。客户端请为两轮和网络延迟预留时间。校对失败后重发会重新初译。超时或断流时先核对用量，避免重复计费。收到 429 时至少等待 <code>Retry-After</code> 指定的秒数。</aside>
+  <aside>每轮模型请求的时限为元数据 16 秒、字幕 40 秒。客户端请为两轮和网络延迟预留时间。校对失败后重发会重新初译。超时或断流时先核对用量，避免重复计费。只有业务详情允许时才自动重试。收到 busy 时至少等待 <code>Retry-After</code> 指定的秒数。</aside>
 </section>
 <section id="errors">
   <h2>错误码速查</h2>
@@ -130,9 +130,9 @@
   <p>Linux CI 分别要求可执行行、函数、分支和场景四项覆盖率均为 100%。核对整数计数，拒绝零分母、遗漏的生产源码和未通过的场景。分支覆盖使用固定版 Nightly 和 LLVM。以下命令支持 Linux 与 macOS，需要安装 jq。</p>
   <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>rustup toolchain install nightly-2026-12-20 --profile minimal --component llvm-tools-preview
 cargo install cargo-llvm-cov --locked --version 0.8.7
-python3 ci/test_coverage.py
+python3 -m unittest discover -s tests -p test_coverage.py
 bash ci/coverage.sh</code></pre></div>
-  <p>检查范围是 <code>src/</code> 中服务代码，排除单元测试文件 <code>tests.rs</code> 和独立测试目录 <code>tests/</code>。分支按该平台 LLVM 插桩的真假出口计算。<a href="https://github.com/guangl/mymedia-translation/actions">最近的运行记录 ↗</a> 提供原始报告 <code>coverage/llvm.json</code> 和执行日志 <code>coverage/tests.log</code>。</p>
+  <p>检查范围是 <code>src/</code> 中服务代码，排除测试目录 <code>tests/</code>。分支按该平台 LLVM 插桩的真假出口计算。<a href="https://github.com/guangl/mymedia-translation/actions">最近的运行记录 ↗</a> 提供原始报告 <code>coverage/llvm.json</code> 和执行日志 <code>coverage/tests.log</code>。</p>
   <details><summary>验收清单 · 共 @@scenario_count@@ 项</summary>
     <p>每个<a href="#errors">错误码</a>对应一个独立场景，验证响应状态、字段、处理建议、重试策略和适用的下标。此外逐项核对以下用例。仅统计本次测试通过的用例或断言成功后打印的场景标记。100% 表示这份清单全部通过，不能穷举所有输入或模型行为。</p>
     <ol class="cases">@@cases@@</ol>
@@ -143,16 +143,16 @@ bash ci/coverage.sh</code></pre></div>
   <p>拉取请求和推送到 <code>main</code> 时，CI 根据改动选择任务。同一个拉取请求有新提交时，取消由旧提交触发的检查。推送版本标签时全部检查都要通过，才会发布翻译服务。</p>
   <dl>
     <div><dt>选择任务</dt><dd>只改页面样式时仅构建文档。只改 Rust 测试时运行格式检查、Clippy 和带覆盖率的测试。多个文件触发相同检查时只跑一次。未知路径、无法比较提交或工作流自身有改动时运行全部检查。</dd></div>
-    <div><dt>测试与覆盖率</dt><dd>单元测试和 HTTP 测试程序统一编译，随后并行运行。LLVM 汇总同一次运行的数据，分别检查行、函数、分支和场景覆盖率。任务选择、覆盖率门槛与发布脚本各有独立的回归测试。</dd></div>
+    <div><dt>测试与覆盖率</dt><dd>单元测试和 RPC 测试程序统一编译，随后并行运行。LLVM 汇总同一次运行的数据，分别检查行、函数、分支和场景覆盖率。任务选择、覆盖率门槛与发布脚本各有独立的回归测试。</dd></div>
     <div><dt>容器镜像</dt><dd>读取并核对一次版本号，AMD64 和 ARM64 并行构建。分步骤核对镜像信息、署名声明、只读运行环境、健康检查和鉴权。只在发布标签时导出镜像。</dd></div>
     <div><dt>站点更新</dt><dd>页面脚本语法检查与文档生成可以并行。主分支直接部署本次生成的站点，无需等待镜像。手动触发仅处理文档。</dd></div>
   </dl>
   <h3>准备版本</h3>
   <p>同步更新 <code>Cargo.toml</code> 和 <code>docs/openapi.json</code> 的 <code>info.version</code>，执行 <code>cargo check</code> 并核对锁文件。可用 <code>1.0.0</code> 或 <code>1.1.0-rc.1</code>，不要添加 <code>+build</code>。候选版标记为预发布。</p>
   <p>本地验证需要稳定版 Rust、Bash、Python 3.11+、Node.js、jq、Docker 和<a href="#coverage">覆盖率工具</a>。按 Docker 引擎架构选择 amd64 或 arm64。脚本用占位密钥验证只读容器的版本、健康检查和鉴权响应。</p>
-  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>python3 ci/test_plan.py
-python3 ci/test_release.py
-python3 ci/test_coverage.py
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>python3 -m unittest discover -s tests -p test_plan.py
+python3 -m unittest discover -s tests -p test_release.py
+python3 -m unittest discover -s tests -p test_coverage.py
 node --check docs/site.js
 python3 ci/build_site.py
 bash ci/coverage.sh
@@ -181,7 +181,7 @@ git push origin &quot;refs/tags/v$version&quot;</code></pre></div>
   <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>docker pull ghcr.io/guangl/mymedia-translation:v@@version@@</code></pre></div>
   <p>离线部署只需下载对应架构的 <code>.tar.gz</code>。可将本地文件的 SHA-256 与 GitHub 在附件旁显示的摘要进行比对。如果不一致，请重新下载，切勿载入。以下示例适用于 AMD64，ARM64 主机请将文件名中的 <code>amd64</code> 替换为 <code>arm64</code>。</p>
   <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>docker load -i mymedia-translation-@@version@@-linux-amd64.tar.gz</code></pre></div>
-  <p>本地镜像名为 <code>mymedia-translation:v&lt;版本号&gt;</code>。按<a href="#install">运行配置</a>重建容器并检查 <code>GET /health</code>。回滚时换回上一个已验证标签。片屿 Compose 默认在启动时拉取 <code>latest</code>。源码联测使用 Git 子模块，可在片屿根目录执行 <code>git submodule update --init --remote -- server/translation</code> 跟进正式版。去掉 <code>--remote</code> 可复现片屿提交记录的版本。</p>
+  <p>本地镜像名为 <code>mymedia-translation:v&lt;版本号&gt;</code>。按<a href="#install">运行配置</a>重建容器并检查 <code>GET /health</code>。回滚时换回上一个已验证标签。片屿 Compose 和源码联测使用同一份子模块源码。可在片屿根目录执行 <code>git submodule update --init -- server/translation</code> 检出配套版本。</p>
 </section>
 <section id="source">
   <h2>代码与文档维护</h2>

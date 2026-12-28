@@ -29,8 +29,9 @@ def sample(post, mode, language):
     body = json.dumps(data, ensure_ascii=False, indent=2)
     if language == "curl":
         # A quoted heredoc also handles dialogue containing single quotes and '$'.
-        return block("cURL", """curl --fail-with-body -sS http://127.0.0.1:8788/translate \\
+        return block("cURL", """curl --fail-with-body -sS http://127.0.0.1:8788/mymedia.translation.v1.TranslationService/Translate \\
   -H "Authorization: Bearer $MYMEDIA_TRANSLATION_TOKEN" \\
+  -H 'Connect-Protocol-Version: 1' \\
   -H 'Content-Type: application/json' \\
   --data-binary @- <<'JSON'
 """ + body + "\nJSON")
@@ -41,16 +42,17 @@ from urllib.request import Request, urlopen
 
 payload = ''' + pformat(data, width=68, sort_dicts=False) + '''
 data = json.dumps(payload, ensure_ascii=False)
-req = Request("http://127.0.0.1:8788/translate", data.encode(), {
+req = Request("http://127.0.0.1:8788/mymedia.translation.v1.TranslationService/Translate", data.encode(), {
     "Authorization": "Bearer " + os.environ["MYMEDIA_TRANSLATION_TOKEN"],
+    "Connect-Protocol-Version": "1",
     "Content-Type": "application/json",
 })
 try:
     with urlopen(req, timeout=90) as response:
         print(json.load(response)["translations"])
 except HTTPError as error:
-    problem = json.load(error)["error"]
-    print(problem["code"], problem["action"])''')
+    problem = json.load(error)
+    print(problem["code"], problem.get("message"))''')
 
 
 def catalog(api):
@@ -72,9 +74,7 @@ def catalog(api):
                     f'<div><b>{status}</b><code>{name}</code>'
                     f'<small>{"可有限重试" if retry == "是" else "停止自动重试"}</small></div>'
                     f'<strong>{escape(message)}</strong><p>{escape(action)}</p></article>')
-    statuses = dict(api["paths"]["/translate"]["post"]["responses"])
-    errors = api["components"]["responses"]
-    statuses.update({"404": errors["NotFound"], "405": errors["MethodNotAllowed"]})
+    statuses = dict(api["paths"]["/mymedia.translation.v1.TranslationService/Translate"]["post"]["responses"])
     declared = {code: status for status, response in statuses.items()
                 for code in response.get("x-error-codes", [])}
     if (not codes or len(codes) != len(rows) or codes != declared
@@ -87,12 +87,12 @@ def main():
     api = json.loads((DOCS / "openapi.json").read_text())
     paths = api["paths"]
     methods = {(verb, path) for path in paths for verb in paths[path]}
-    if methods != {("get", "/health"), ("head", "/health"), ("post", "/translate")}:
+    if methods != {("get", "/health"), ("head", "/health"), ("post", "/mymedia.translation.v1.TranslationService/Translate")}:
         raise ValueError("请在 API 页面上同步新路径和方法。")
     version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
     if api["info"]["version"] != version:
         raise ValueError("请把 docs/openapi.json 的 info.version 更新到 Cargo.toml 的版本。")
-    post = paths["/translate"]["post"]
+    post = paths["/mymedia.translation.v1.TranslationService/Translate"]["post"]
     issues, count = catalog(api)
     parts = {"errors": issues, "count": str(count), "version": escape(version)}
     cases = json.loads((ROOT / "ci/scenarios.json").read_text())
@@ -123,6 +123,7 @@ def main():
     SITE.mkdir(exist_ok=True, parents=True)
     for file in ("style.css", "site.js", "openapi.json", "NOTICE"):
         shutil.copyfile(DOCS / file, SITE / file)
+    shutil.copyfile(ROOT / "src/rpc.proto", SITE / "rpc.proto")
     (SITE / "index.html").write_text(html)
     print(f"API {version} · {len(methods)} 种调用 · {count} 种错误")
 

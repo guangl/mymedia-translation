@@ -1,6 +1,6 @@
 use super::{Input, Service, translate, translations};
 use crate::{error::Code, provider::Model};
-use axum::{Json, Router, body::to_bytes, http::StatusCode, response::IntoResponse, routing::post};
+use axum::{Json, Router, http::StatusCode, routing::post};
 use reqwest::Client;
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::Semaphore};
@@ -208,12 +208,12 @@ async fn validates_batches_before_reserving_translation_capacity() {
     }
     assert_eq!(send(valid.clone()).await.unwrap_err().code, Code::Busy);
     drop(slot);
-    let Json(reply) = send(valid).await.unwrap();
+    let reply = send(valid).await.unwrap();
     assert!(reply.proofread);
     assert_eq!(reply.translations, ["归家"]);
     let subtitle = |text| json!({"target_language":"zh","texts":[text],"subtitle":true,"context":{"next":["Bye"]}});
     assert_eq!(
-        send(subtitle("Hello")).await.unwrap().0.translations,
+        send(subtitle("Hello")).await.unwrap().translations,
         ["你好"]
     );
     for (text, code, stage) in [
@@ -225,11 +225,7 @@ async fn validates_batches_before_reserving_translation_capacity() {
     ] {
         let err = send(subtitle(text)).await.unwrap_err();
         assert_eq!(err.code, code, "{text}");
-        let body = to_bytes(err.into_response().into_body(), 8192)
-            .await
-            .unwrap();
-        let response: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(response["error"]["stage"], stage, "{text}");
+        assert_eq!(err.stage, stage, "{text}");
         assert_eq!(service.slots.available_permits(), 1);
     }
     task.abort();

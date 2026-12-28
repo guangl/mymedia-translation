@@ -1,13 +1,12 @@
-//! Only static, operator-facing details are safe for HTTP responses and logs.
-use axum::{
-    Json,
-    http::{HeaderValue, StatusCode, header::RETRY_AFTER},
-    response::{IntoResponse, Response},
-};
+//! Only static, operator-facing details are safe for RPC responses and logs.
+use crate::mymedia::translation::v1::TranslationFailure;
+use axum::http::{HeaderValue, StatusCode, header::RETRY_AFTER};
+use connectrpc::{ConnectError, ErrorDetail};
 use serde::Serialize;
 use serde_json::json;
 
 #[cfg(test)]
+#[path = "../../tests/unit/error/tests.rs"]
 mod tests;
 
 struct Details {
@@ -47,24 +46,6 @@ catalog! {
     Unauthorized, UNAUTHORIZED, false,
         "翻译服务未收到有效的访问令牌。",
         "使用 Authorization: Bearer <令牌>，核对调用方和服务端的 MYMEDIA_TRANSLATION_TOKEN，修改后重启两端。";
-    NotFound, NOT_FOUND, false,
-        "请求路径不存在。",
-        "检查反向代理路径前缀，使用 GET /health 或 POST /translate。";
-    MethodNotAllowed, METHOD_NOT_ALLOWED, false,
-        "该路径不支持当前 HTTP 方法。",
-        "健康检查用 GET，翻译请求用 POST。";
-    UnsupportedMediaType, UNSUPPORTED_MEDIA_TYPE, false,
-        "请求未声明 JSON 格式。",
-        "设置 Content-Type: application/json，并以 UTF-8 编码请求体。";
-    BodyTooLarge, PAYLOAD_TOO_LARGE, false,
-        "请求体超过 100,000 字节。",
-        "缩短上下文或拆分批次，按序列化后的 JSON 字节数计算大小。";
-    InvalidJson, BAD_REQUEST, false,
-        "请求体不是完整的 JSON。",
-        "检查 UTF-8 编码、引号、转义和末尾括号，确认传输未被截断。";
-    InvalidRequest, UNPROCESSABLE_ENTITY, false,
-        "请求缺少必填字段或字段类型错误。",
-        "检查 target_language 字符串、texts 字符串数组、subtitle 布尔值、fields 数组和 context 对象。";
     InvalidLanguage, BAD_REQUEST, false,
         "目标语言代码无效。",
         "请使用 2 至 32 个英文字母、数字或连字符，例如 zh-CN 或 en-GB。";
@@ -145,7 +126,7 @@ catalog! {
 #[derive(Debug)]
 pub(crate) struct Failure {
     pub(crate) code: Code,
-    stage: &'static str,
+    pub(crate) stage: &'static str,
     index: Option<usize>,
 }
 
@@ -166,34 +147,39 @@ impl From<Code> for Failure {
 }
 
 impl Failure {
+    pub(crate) fn rpc(self) -> ConnectError {
+        let info = self.code.details();
+        let problem = TranslationFailure {
+            code: json!(self.code).as_str().unwrap_or_default().into(),
+            stage: self.stage.into(),
+            index: self.index.map(|v| v as u32),
+            retryable: info.retryable,
+            ..Default::default()
+        };
+        let detail =
+            ErrorDetail::from_message("mymedia.translation.v1.TranslationFailure", &problem);
+        if info.status.is_server_error() {
+            tracing::warn!(stage=self.stage, code=?self.code, "翻译未完成");
+        }
+        let message = format!("{}{}", info.message, info.action);
+        let mut error = match info.status {
+            StatusCode::UNAUTHORIZED => ConnectError::unauthenticated(message),
+            StatusCode::TOO_MANY_REQUESTS => ConnectError::resource_exhausted(message),
+            status if status.is_server_error() => ConnectError::unavailable(message),
+            _ => ConnectError::invalid_argument(message),
+        }
+        .with_detail(detail)
+        .with_http_status(info.status);
+        if self.code == Code::Busy {
+            error
+                .response_headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from_static("1"));
+        }
+        error
+    }
+
     pub(crate) fn item(mut self, index: usize) -> Self {
         self.index = Some(index);
         self
-    }
-}
-
-impl IntoResponse for Failure {
-    fn into_response(self) -> Response {
-        let details = self.code.details();
-        let mut error = json!({
-            "code": self.code,
-            "stage": self.stage,
-            "message": details.message,
-            "action": details.action,
-            "retryable": details.retryable,
-        });
-        if let Some(index) = self.index {
-            error["index"] = json!(index);
-        }
-        if details.status.is_server_error() {
-            tracing::warn!(stage=self.stage, code=?self.code, "翻译未完成");
-        }
-        let mut response = (details.status, Json(json!({"error":error}))).into_response();
-        if self.code == Code::Busy {
-            response
-                .headers_mut()
-                .insert(RETRY_AFTER, HeaderValue::from_static("1"));
-        }
-        response
     }
 }

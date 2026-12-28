@@ -64,10 +64,10 @@ smoke_image() (
     fail '健康检查未返回 204。请核对监听地址、容器端口和启动配置。'
   fi
   if ! code=$(curl -sS --max-time 5 -o "$reply" -w '%{http_code}' -H 'Content-Type: application/json' \
-    -d '{"target_language":"zh","texts":["Hello"]}' "$url/translate") || [[ "$code" != 401 ]] ||
-    ! jq -e '.error.code == "unauthorized" and .error.retryable == false and
-      (.error.action | type == "string" and length > 0)' "$reply" >/dev/null; then
-    fail '鉴权检查失败。请确认缺少令牌的请求返回 401、unauthorized 和非空处理建议。'
+    -H 'Connect-Protocol-Version: 1' -d '{"targetLanguage":"zh","texts":["Hello"]}' "$url/mymedia.translation.v1.TranslationService/Translate") || [[ "$code" != 401 ]] ||
+    ! jq -e '.code == "unauthenticated" and .details[0].type == "mymedia.translation.v1.TranslationFailure" and
+      (.message | type == "string" and length > 0)' "$reply" >/dev/null; then
+    fail '鉴权检查失败。请确认缺少令牌的请求返回 401、unauthenticated 和非空处理建议。'
   fi
 )
 

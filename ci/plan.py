@@ -8,6 +8,8 @@ from pathlib import Path
 ALL = {"fmt", "clippy", "tests", "images", "docs", "js", "release", "gate", "plan"}
 RUST = {"fmt", "clippy", "tests"}
 INPUTS = {
+    "src/rpc.proto": RUST | {"images", "docs"},
+    "src/rpc.bin": RUST | {"images"},
     "README.md": {"docs"},
     "docs/index.html": {"docs"},
     "docs/style.css": {"docs"},
@@ -23,15 +25,15 @@ INPUTS = {
     "ci/scenarios.json": {"docs", "tests"},
     "ci/image.sh": {"images"},
     "ci/publish.sh": {"release"},
-    "ci/test_release.py": {"release"},
-    "ci/test_coverage.py": {"gate"},
-    "ci/test_plan.py": {"plan"},
+    "tests/test_release.py": {"release"},
+    "tests/test_coverage.py": {"gate"},
+    "tests/test_plan.py": {"plan"},
 }
 
 
 def affected(path):
     if path.endswith(".rs"):
-        if path.startswith("tests/") or (path.startswith("src/") and path.endswith("/tests.rs")):
+        if path.startswith("tests/"):
             return RUST
         if path.startswith("src/"):
             return RUST | {"images"} | ({"docs"} if path == "src/error/mod.rs" else set())

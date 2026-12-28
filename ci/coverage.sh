@@ -45,7 +45,7 @@ run_tests() {
 
 report() {
   cargo llvm-cov report --json --output-path coverage/llvm.json \
-    --ignore-filename-regex '(/tests/|/tests\.rs$)'
+    --ignore-filename-regex '/tests/'
 }
 
 case "${1:-all}" in

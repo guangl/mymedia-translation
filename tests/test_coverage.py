@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from check_coverage import measure, scenarios, verify
+from ci.check_coverage import measure, scenarios, verify
 
 LOG = "test translate::success ... ok\nSCENARIO error.busy\n"
 
@@ -22,7 +22,8 @@ class CoverageGate(unittest.TestCase):
         source = self.root / "src/main.rs"
         source.parent.mkdir()
         source.touch()
-        (source.parent / "tests.rs").touch()
+        (self.root / "tests/unit").mkdir(parents=True)
+        (self.root / "tests/unit/tests.rs").touch()
         (self.root / "ci").mkdir()
         (self.root / "docs").mkdir()
         self.catalog()

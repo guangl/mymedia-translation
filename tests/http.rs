@@ -7,6 +7,9 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::post,
 };
+use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
+use buffa::Message;
+use mymedia::translation::v1::{TranslateRequest, TranslateResponse, TranslationFailure};
 use reqwest::{Client, RequestBuilder, redirect::Policy};
 use serde_json::{Value, json};
 use std::{
@@ -21,6 +24,8 @@ use tokio::{
     net::TcpListener,
     time::{sleep, timeout},
 };
+
+connectrpc::include_generated!();
 
 const KEY: &str = "MYMEDIA_DEEPSEEK_API_KEY";
 const TOKEN: &str = "MYMEDIA_TRANSLATION_TOKEN";
@@ -92,6 +97,7 @@ async fn model(
         }
         "Hello" => {
             assert_eq!(input["subtitle"], true);
+            assert_eq!(input["context"]["previous"], json!([["Earlier", "之前"]]));
             assert_eq!(input["context"]["next"], json!(["Later"]));
             json!({"1":"再见","0":"您好"})
         }
@@ -113,20 +119,31 @@ async fn error(req: RequestBuilder, status: u16, code: &str, stage: &str, retrya
     );
     let body: Value = response.json().await.unwrap();
     assert!(!body.to_string().contains("-secret"));
-    let error = &body["error"];
-    assert_eq!(error["code"], code);
-    assert_eq!(error["stage"], stage);
-    assert_eq!(error["retryable"], retryable);
-    for field in ["message", "action"] {
-        assert!(
-            error[field].as_str().is_some_and(|s| !s.trim().is_empty()),
-            "{code} {field}"
-        );
-    }
+    let rpc_code = match status {
+        401 => "unauthenticated",
+        400 => "invalid_argument",
+        502 => "unavailable",
+        _ => panic!("unexpected status"),
+    };
+    assert_eq!(body["code"], rpc_code);
+    let detail = &body["details"][0];
+    assert_eq!(detail["type"], "mymedia.translation.v1.TranslationFailure");
+    let wire = STANDARD_NO_PAD
+        .decode(detail["value"].as_str().unwrap())
+        .unwrap();
+    let error = TranslationFailure::decode_from_slice(&wire).unwrap();
+    assert_eq!(error.code, code);
+    assert_eq!(error.stage, stage);
+    assert_eq!(error.retryable, retryable);
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty())
+    );
 }
 
 #[tokio::test]
-async fn http_contract_and_provider_isolation() {
+async fn connect_contract_and_provider_isolation() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -176,22 +193,28 @@ async fn http_contract_and_provider_isolation() {
     assert_eq!(head.status(), 204);
     assert!(head.bytes().await.unwrap().is_empty());
     println!("SCENARIO http.health");
-    let url = format!("{base}/translate");
-    let submit = || client.post(&url).bearer_auth("client-secret");
-    let batch = |text: &str| submit().json(&json!({"target_language":"zh","texts":[text]}));
+    let url = format!("{base}/mymedia.translation.v1.TranslationService/Translate");
+    let rpc = || client.post(&url).header("connect-protocol-version", "1");
+    let submit = || rpc().bearer_auth("client-secret");
+    let batch = |text: &str| submit().json(&json!({"targetLanguage":"zh","texts":[text]}));
     let malformed = submit()
         .header("content-type", "application/json")
         .body("{");
     let missing = submit().json(&json!({"texts":["input-secret"]}));
-    let invalid = submit().json(&json!({"target_language":"zh_CN","texts":["input-secret"]}));
+    let invalid = submit().json(&json!({"targetLanguage":"zh_CN","texts":["input-secret"]}));
+    for (request, status) in [
+        (client.get(format!("{base}/healthz")), 404),
+        (client.post(format!("{base}/translate")), 404),
+        (client.get(&url), 405),
+        (submit().body("{}"), 415),
+        (malformed, 400),
+        (batch(&"x".repeat(100_001)), 429),
+    ] {
+        assert_eq!(request.send().await.unwrap().status(), status, "{status}");
+    }
     for (request, status, code) in [
-        (client.post(&url).body("{"), 401, "unauthorized"),
-        (client.get(format!("{base}/healthz")), 404, "not_found"),
-        (client.get(&url), 405, "method_not_allowed"),
-        (submit().body("{}"), 415, "unsupported_media_type"),
-        (malformed, 400, "invalid_json"),
-        (missing, 422, "invalid_request"),
-        (batch(&"x".repeat(100_001)), 413, "body_too_large"),
+        (rpc().json(&json!({})), 401, "unauthorized"),
+        (missing, 400, "invalid_language"),
         (invalid, 400, "invalid_language"),
     ] {
         error(request, status, code, "request", false).await;
@@ -199,15 +222,21 @@ async fn http_contract_and_provider_isolation() {
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     println!("SCENARIO http.reject_before_model");
     let subtitles = json!({
-        "target_language": "zh",
+        "targetLanguage": "zh",
         "texts": ["Hello", "Bye"],
         "subtitle": true,
-        "context": {"next":["Later"]}
+        "context": {"previous":[{"original":"Earlier","translation":"之前"}],"next":["Later"]}
     });
-    let response = submit().json(&subtitles).send().await.unwrap();
+    let request: TranslateRequest = serde_json::from_value(subtitles).unwrap();
+    let response = submit()
+        .header("content-type", "application/proto")
+        .body(request.encode_to_vec())
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), 200);
     assert_eq!(
-        response.json::<Value>().await.unwrap(),
+        json!(TranslateResponse::decode_from_slice(&response.bytes().await.unwrap()).unwrap()),
         json!({"translations":["你好","再见"],"proofread":true})
     );
     assert_eq!(calls.load(Ordering::Relaxed), 2);

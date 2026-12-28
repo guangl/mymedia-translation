@@ -1,5 +1,6 @@
 **
 !Cargo.toml
+!build.rs
 !Cargo.lock
 !LICENSE
 !docs/NOTICE

@@ -10,7 +10,7 @@ METRICS = {"lines": "行", "functions": "函数", "branches": "分支"}
 
 
 def measure(root, report):
-    sources = {p.resolve() for p in (root / "src").rglob("*.rs") if p.name != "tests.rs"}
+    sources = {p.resolve() for p in (root / "src").rglob("*.rs")}
     files = {Path(f["filename"]).resolve(): f for f in report["files"]}
     missing = sources - files.keys()
     if not sources or missing:

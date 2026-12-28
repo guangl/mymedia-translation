@@ -5,7 +5,7 @@
 [![Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-2767bc)](LICENSE)
 [![正式版](https://img.shields.io/github/v/release/guangl/mymedia-translation)](https://github.com/guangl/mymedia-translation/releases/latest)
 
-为影视资料和字幕提供翻译、校对的独立 Rust HTTP 服务。按顺序提交文本，服务先翻译再逐条校对，按原顺序返回结果。可接入[片屿](https://github.com/guangl/my-media)，也可直接用 cURL 或其他 HTTP 客户端调用。
+为影视资料和字幕提供翻译、校对的独立 Rust ConnectRPC 服务。按顺序提交文本，服务先翻译再逐条校对，按原顺序返回结果。可接入[片屿](https://github.com/guangl/my-media)，也可通过生成的客户端或 cURL 调用。
 
 [快速开始](#快速开始) · [完整文档](https://guangl.github.io/mymedia-translation/) · [OpenAPI 3.1](docs/openapi.json) · [错误码速查](https://guangl.github.io/mymedia-translation/#errors) · [下载](https://github.com/guangl/mymedia-translation/releases)
 
@@ -48,7 +48,7 @@ export MYMEDIA_TRANSLATION_TOKEN="$(openssl rand -hex 32)"
 
 ### 2. 启动服务
 
-**Docker** 提供 Linux AMD64 和 ARM64 镜像。下面的命令拉取 [GitHub Packages](https://github.com/guangl/mymedia-translation/pkgs/container/mymedia-translation) 的最新正式版，仅将端口映射到宿主机回环地址。要固定本版，可将 `latest` 换为 `v1.0.0`。
+**Docker** 提供 Linux AMD64 和 ARM64 镜像。下面的命令拉取 [GitHub Packages](https://github.com/guangl/mymedia-translation/pkgs/container/mymedia-translation) 的最新正式版，仅将端口映射到宿主机回环地址。使用前请确认镜像实现了本版的 ConnectRPC 契约。若正式版尚未支持，请从当前源码构建。
 
 ```sh
 docker run -d --pull always --name mymedia-translation \
@@ -82,15 +82,18 @@ curl -i http://127.0.0.1:8788/health
 | --- | --- | --- |
 | [`GET /health`](https://guangl.github.io/mymedia-translation/#health) | 无 | 204，无正文 |
 | [`HEAD /health`](https://guangl.github.io/mymedia-translation/#head) | 无 | 204，仅响应头 |
-| [`POST /translate`](https://guangl.github.io/mymedia-translation/#translate) | Bearer | 200，JSON 译文数组和校对标记 |
+| [`POST /mymedia.translation.v1.TranslationService/Translate`](https://guangl.github.io/mymedia-translation/#translate) | Bearer | 200，译文数组和校对标记 |
+
+[Protobuf 契约](src/rpc.proto) 定义了服务的唯一业务方法。片屿使用 Connect 一元 RPC 和二进制 Protobuf（`application/proto`）。下例用同一方法的 Protobuf JSON 映射调试。升级时请同步更新调用方和翻译服务。
 
 ### 翻译片名和简介
 
 ```sh
-curl --fail-with-body -sS http://127.0.0.1:8788/translate \
+curl --fail-with-body -sS http://127.0.0.1:8788/mymedia.translation.v1.TranslationService/Translate \
   -H "Authorization: Bearer $MYMEDIA_TRANSLATION_TOKEN" \
+  -H 'Connect-Protocol-Version: 1' \
   -H 'Content-Type: application/json' \
-  -d '{"target_language":"zh-CN","texts":["Home","She finally returns home."],"fields":["title","summary"]}'
+  -d '{"targetLanguage":"zh-CN","texts":["Home","She finally returns home."],"fields":["title","summary"]}'
 ```
 
 示例响应如下。`translations[i]` 对应 `texts[i]`，具体译法可能随模型输出变化。
@@ -108,21 +111,21 @@ curl --fail-with-body -sS http://127.0.0.1:8788/translate \
 
 ```json
 {
-  "target_language": "zh",
+  "targetLanguage": "zh",
   "subtitle": true,
   "texts": ["<i>Yes.</i>", "Let's go."],
   "context": {
-    "previous": [["Ready?", "准备好了吗？"]],
+    "previous": [{"original": "Ready?", "translation": "准备好了吗？"}],
     "next": ["Wait for me!"]
   }
 }
 ```
 
-每批 1 至 24 条，每条最多 4,000 个字符，原文合计最多 48,000 字节，整个 JSON 请求体最多 100,000 字节。每个进程最多同时处理三批。初译和校对每轮时限为元数据 16 秒、字幕 40 秒，客户端请为两轮及网络传输留出时间。更多示例见 [cURL 和 Python 调用指南](https://guangl.github.io/mymedia-translation/#examples)。
+每批 1 至 24 条，每条最多 4,000 个字符，原文合计最多 48,000 字节，整个请求体最多 100,000 字节。每个进程最多同时处理三批。初译和校对每轮时限为元数据 16 秒、字幕 40 秒，客户端请为两轮及网络传输留出时间。更多示例见 [cURL 和 Python 调用指南](https://guangl.github.io/mymedia-translation/#examples)。
 
 ## 接入 MyMedia
 
-支持独立翻译服务的片屿版本读取以下两个环境变量。服务地址填写根地址，片屿会自动追加 `/translate`。
+支持独立翻译服务的片屿版本读取以下两个环境变量。服务地址填写根地址，片屿会自动追加 `/mymedia.translation.v1.TranslationService/Translate`。
 
 | 片屿配置 | 填写方式 |
 | --- | --- |
@@ -131,17 +134,18 @@ curl --fail-with-body -sS http://127.0.0.1:8788/translate \
 
 如果翻译服务已在运行，配置好以上两项后重启片屿即可。容器内的 `127.0.0.1` 指向容器自身，请从片屿所在的网络确认服务可达。
 
-使用片屿的 `translation` Compose 配置时，容器直接拉取 `ghcr.io/guangl/mymedia-translation:latest`。将上面两项写入 `deploy/.env`，服务地址使用 `http://translation:8788`，另设 `MYMEDIA_TRANSLATION_DEEPSEEK_API_KEY`。Compose 会将它映射为翻译容器的 `MYMEDIA_DEEPSEEK_API_KEY`。在 **MyMedia 仓库根目录** 执行以下命令。
+片屿的 `translation` Compose 配置从锁定的翻译子模块构建镜像。将上面两项写入 `deploy/.env`，服务地址使用 `http://translation:8788`，另设 `MYMEDIA_TRANSLATION_DEEPSEEK_API_KEY`。Compose 会将它映射为翻译容器的 `MYMEDIA_DEEPSEEK_API_KEY`。在 **MyMedia 仓库根目录** 执行以下命令。
 
 ```sh
+git submodule update --init -- server/translation
 docker compose --env-file deploy/.env -f deploy/compose.yaml --profile translation up -d --build
 ```
 
-片屿使用 Git 子模块 `server/translation` 进行源码联测。执行 `git submodule update --init --remote -- server/translation` 可检出 `latest` 分支指向的正式版。只运行容器时可跳过这一步。
+直接接入已经部署的兼容服务时，可省略翻译子模块和 `--profile translation`。
 
 ## 出错时如何处理
 
-先看 `error.stage` 判断失败发生在请求校验、初译还是校对，再用 `error.code` 区分原因。`message` 和 `action` 给出说明及处理建议，出现 `index` 时表示出错原文的下标，从 0 开始。
+Connect 错误的 `message` 提供说明及处理建议。将 `details` 中类型为 `mymedia.translation.v1.TranslationFailure` 的 `value` 按无填充 Base64 解码，再解析为 [TranslationFailure](src/rpc.proto)。`stage` 标明请求校验、初译或校对阶段，`code` 标明下表中的具体原因，`index` 为可选的原文下标，从 0 开始。协议层拒绝可能没有业务详情。
 
 | 常见错误 | 处理方法 |
 | --- | --- |
@@ -162,8 +166,8 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml --profile translati
 | [`src/main.rs`](src/main.rs) | 配置、监听与优雅退出 |
 | [`src/translate/`](src/translate/) | 请求校验、翻译与校对 |
 | [`src/provider/`](src/provider/) | 模型调用和上游错误分类 |
-| [`src/error/`](src/error/) | 错误码、处理建议与 HTTP 响应 |
-| [`tests/`](tests/) | 真实进程的 HTTP 接口回归 |
+| [`src/error/`](src/error/) | 错误码、处理建议与 Connect 错误详情 |
+| [`tests/`](tests/) | [单元测试](tests/unit/)、真实进程的 ConnectRPC 回归和 CI 脚本测试 |
 | [`docs/`](docs/) 和 [`ci/`](ci/) | OpenAPI、Pages、验收场景与构建发布脚本 |
 
 [CI](https://github.com/guangl/mymedia-translation/actions/workflows/ci.yml) 按改动选择任务。版本标签 `v<版本号>` 必须匹配 `Cargo.toml`，全部检查通过后发布 GitHub Release 和 GitHub Packages 多架构镜像。正式版会同步更新镜像的 `latest` 标签和 Git 的 `latest` 分支，候选版只使用版本标签。详细流程见[发布与回滚](https://guangl.github.io/mymedia-translation/#release)。
