@@ -110,3 +110,14 @@ fn only_retryable_gateway_failures_split_episode_and_work() {
     ));
     assert!(!super::valid_metadata_text("a\0b"));
 }
+
+#[test]
+fn standby_respects_privacy_and_requires_both_endpoints_to_allow_splitting() {
+    assert!(!super::standby(true, true));
+    assert!(super::switch(false, "connect"));
+    assert!(super::rpc_retry(false, None, false, None));
+    assert!(!super::rpc_retry(false, None, true, None));
+    assert_eq!(super::combined_split(true, None), None);
+    assert_eq!(super::combined_split(false, Some(true)), Some(false));
+    assert_eq!(super::combined_split(true, Some(false)), Some(false));
+}

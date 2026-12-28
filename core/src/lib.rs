@@ -312,3 +312,46 @@ pub fn metadata_retry<T: Copy>(
         Retry::Split(first, second)
     }
 }
+
+pub const PRIMARY_COOLDOWN: Duration = Duration::from_secs(60);
+pub fn standby(automatic: bool, private: bool) -> bool {
+    automatic && !private
+}
+pub fn switch(retryable: bool, code: &str) -> bool {
+    retryable || code == "connect"
+}
+pub fn busy(automatic: bool, switchable: bool) -> bool {
+    automatic && switchable
+}
+pub fn split(suggested: bool, remote: bool, retryable: bool) -> bool {
+    suggested && (!remote || retryable)
+}
+pub fn local_split(code: &str) -> bool {
+    code == "unexpected_translation_count"
+}
+pub fn combined_split(first: bool, second: Option<bool>) -> Option<bool> {
+    if first { second } else { Some(false) }
+}
+pub fn rpc_retry(
+    error: bool,
+    retryable: Option<bool>,
+    details: bool,
+    typed: Option<(&str, bool)>,
+) -> bool {
+    !error
+        && retryable.unwrap_or(true)
+        && match typed {
+            Some((code, retry)) => retry && service_message(code).is_some(),
+            None => !details,
+        }
+}
+pub fn rejected(
+    status: u16,
+    code: Option<&str>,
+    typed: bool,
+) -> Option<(&'static str, &'static str)> {
+    (status == 429 && code == Some("resource_exhausted") && !typed).then_some((
+        "resource_exhausted",
+        "翻译服务拒绝了请求。请检查请求体是否超过 100,000 字节及服务的资源限制",
+    ))
+}
