@@ -1,4 +1,6 @@
 [
+  {"id": "connect_contract_and_provider_isolation", "description": "通过 JSON 和 Protobuf 请求验证重试次数、鉴权和上游隔离"},
+  {"id": "provider::tests::honors_upstream_retry_after_without_replaying_a_post", "description": "尊重上游等待时间，避免重复提交"},
   {"id": "reports_version_and_rejects_unsupported_options_before_startup", "description": "版本查询与非法命令行参数"},
   {"id": "startup_identifies_the_missing_setting_without_printing_credentials", "description": "缺少模型密钥或调用令牌，进程退出且不打印凭据"},
   {"id": "tests::defaults_to_loopback_and_trims_configured_model", "description": "默认监听回环地址，模型可配置"},

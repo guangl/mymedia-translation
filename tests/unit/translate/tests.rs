@@ -13,6 +13,7 @@ fn accepts_input_limits_in_their_documented_units() {
         subtitle: false,
         fields: vec!["片名".repeat(10) + "name"; 4],
         context: None,
+        retries: None,
     };
     batch.validate().unwrap();
     batch.fields[3].push('x');

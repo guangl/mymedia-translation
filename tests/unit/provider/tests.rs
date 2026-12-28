@@ -80,7 +80,11 @@ async fn isolates_invalid_model_and_request_timeout() {
         api_key: "fixture-token".into(),
     };
     let client = Client::builder().no_proxy().build().unwrap();
-    let send = |timeout| model.complete(&client, "instruction", json!({"id":1}), 42, timeout);
+    let send = async |timeout| {
+        model
+            .complete(&client, "instruction", json!({"id":1}), 42, timeout, &mut 1)
+            .await
+    };
     // The socket is listening, but there is no application to issue a response.
     assert_eq!(
         send(Duration::from_millis(25)).await,
@@ -134,7 +138,7 @@ async fn distinguishes_invalid_headers_from_an_unreachable_provider() {
         };
         assert_eq!(
             model
-                .complete(&client, "x", json!({}), 42, Duration::from_secs(3))
+                .complete(&client, "x", json!({}), 42, Duration::from_secs(3), &mut 1)
                 .await,
             Err(expected)
         );
@@ -188,8 +192,9 @@ async fn exchange(reply: &[u8], hold_open: bool) -> Result<String, Code> {
     } else {
         Duration::from_secs(3)
     };
+    let mut retries = 1;
     let (result, connection) = tokio::join!(
-        model.complete(&client, "x", json!({}), 42, deadline),
+        model.complete(&client, "x", json!({}), 42, deadline, &mut retries),
         timeout(Duration::from_secs(5), server)
     );
     let _socket = connection.expect("provider socket fixture timed out");
@@ -241,4 +246,14 @@ async fn preserves_status_when_an_error_body_is_missing_or_invalid() {
         .await,
         Err(Code::ProviderUnavailable)
     );
+}
+
+#[tokio::test]
+async fn honors_upstream_retry_after_without_replaying_a_post() {
+    let result = exchange(
+        b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 60\r\nContent-Length: 0\r\n\r\n",
+        false,
+    )
+    .await;
+    assert_eq!(result, Err(Code::ProviderUnavailable));
 }

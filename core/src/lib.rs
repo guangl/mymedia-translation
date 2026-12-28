@@ -248,7 +248,45 @@ impl Batches {
     }
 }
 
+/// The transport classifies a failed submission without giving the retry
+/// loop access to files, user settings, leases or the text of the request.
+pub struct Rejection<E> {
+    pub error: E,
+    pub split: bool,
+    pub retry: bool,
+}
+
+pub trait Transport: Send {
+    type Value: Send;
+    type Error: Send;
+    fn attempt(
+        &mut self,
+        delay: Duration,
+    ) -> impl Future<Output = Result<Self::Value, Rejection<Self::Error>>> + Send;
+}
+
 impl Batch {
+    /// None requests a smaller batch. A child never starts a new retry loop.
+    pub async fn submit<T: Transport>(
+        self,
+        transport: &mut T,
+    ) -> Result<Option<T::Value>, T::Error> {
+        let mut waits = RETRY_DELAYS.into_iter();
+        let mut wait = waits.next().expect("initial attempt");
+        loop {
+            match transport.attempt(Duration::from_secs(wait)).await {
+                Ok(value) => return Ok(Some(value)),
+                Err(failure) if self.can_split(wait, failure.split) => return Ok(None),
+                Err(failure) => {
+                    if !self.retry(wait, failure.retry) {
+                        return Err(failure.error);
+                    }
+                    wait = waits.next().expect("retry budget");
+                }
+            }
+        }
+    }
+
     pub fn can_split(self, wait: u64, allowed: bool) -> bool {
         self.splittable && wait == 0 && allowed
     }
@@ -291,37 +329,28 @@ pub const METADATA_RESERVE: Duration = Duration::from_millis(100);
 pub fn valid_metadata_text(value: &str) -> bool {
     !value.trim().is_empty() && !value.contains('\0') && value.chars().count() <= 8000
 }
-pub enum Retry<T> {
-    Stop,
-    Repeat,
-    Split(Vec<T>, Vec<T>),
-}
-pub fn metadata_retry<T: Copy>(
-    status: Option<u16>,
-    retryable: bool,
-    batch: &[T],
-    episode: impl Fn(&T) -> bool,
-) -> Retry<T> {
-    if status != Some(502) || !retryable {
-        return Retry::Stop;
-    }
-    let (first, second): (Vec<_>, Vec<_>) = batch.iter().copied().partition(episode);
-    if first.is_empty() || second.is_empty() {
-        Retry::Repeat
-    } else {
-        Retry::Split(first, second)
+/// A gateway may explicitly allow a second attempt. The caller supplies
+/// the batches and assembles the answers. Never repeat an ambiguous timeout.
+pub async fn retry_gateway<T>(
+    result: Result<T, (Option<u16>, bool)>,
+    retry: impl AsyncFnOnce() -> Option<T>,
+) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err((Some(502), true)) => retry().await,
+        Err(_) => None,
     }
 }
 
 pub const PRIMARY_COOLDOWN: Duration = Duration::from_secs(60);
-pub fn standby(automatic: bool, private: bool) -> bool {
-    automatic && !private
-}
 pub fn switch(retryable: bool, code: &str) -> bool {
     retryable || code == "connect"
 }
-pub fn busy(automatic: bool, switchable: bool) -> bool {
-    automatic && switchable
+
+/// Allow an explicitly safe standby switch without replaying a failed
+/// provider stage on the same endpoint.
+pub fn repeat(retryable: bool, code: &str) -> bool {
+    retryable && !matches!(code, "provider_unavailable" | "provider_rate_limit")
 }
 pub fn split(suggested: bool, remote: bool, retryable: bool) -> bool {
     suggested && (!remote || retryable)

@@ -12,6 +12,8 @@ message TranslateRequest {
   bool subtitle = 3;
   repeated string fields = 4;
   Context context = 5;
+  // Extra provider attempts shared across draft and proofread. Omit for one.
+  optional uint32 retries = 6;
 }
 message TranslateResponse {
   repeated string translations = 1;

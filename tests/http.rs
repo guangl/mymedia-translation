@@ -83,11 +83,19 @@ async fn model(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, &'static str)> {
-    calls.fetch_add(1, Ordering::Relaxed);
+    let attempt = calls.fetch_add(1, Ordering::Relaxed);
     assert_eq!(headers["authorization"], "Bearer fixture");
     let input: Value =
         serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
     let reply = match input["texts"]["0"].as_str().unwrap() {
+        "temporary" => match attempt {
+            5 | 7 => return Err((StatusCode::SERVICE_UNAVAILABLE, "retry")),
+            6 if input.get("drafts").is_none() => json!({"0":"初译"}),
+            8 if input["drafts"]["0"] == "初译" => json!({"0":"译文"}),
+            _ => panic!("a completed phase was repeated"),
+        },
+        "unavailable" => return Err((StatusCode::SERVICE_UNAVAILABLE, "retry")),
+        "uncertain" => return Err((StatusCode::GATEWAY_TIMEOUT, "unknown")),
         "auth-secret" => return Err((StatusCode::UNAUTHORIZED, "upstream-secret")),
         "review-secret" if input.get("drafts").is_some() => json!({}),
         "review-secret" => json!({"0":"draft-secret"}),
@@ -122,7 +130,7 @@ async fn error(req: RequestBuilder, status: u16, code: &str, stage: &str, retrya
     let rpc_code = match status {
         401 => "unauthenticated",
         400 => "invalid_argument",
-        502 => "unavailable",
+        502 | 504 => "unavailable",
         _ => panic!("unexpected status"),
     };
     assert_eq!(body["code"], rpc_code);
@@ -249,6 +257,56 @@ async fn connect_contract_and_provider_isolation() {
     }
     assert_eq!(calls.load(Ordering::Relaxed), 5);
     println!("SCENARIO http.fail_closed");
+    // The consumer sends just one text. Both stages recover independently.
+    let response = submit()
+        .json(&json!({"targetLanguage":"zh","texts":["temporary"],"retries":2}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["translations"],
+        json!(["译文"])
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 9);
+    error(
+        batch("unavailable"),
+        502,
+        "provider_unavailable",
+        "translation",
+        true,
+    )
+    .await;
+    assert_eq!(calls.load(Ordering::Relaxed), 11);
+    error(
+        batch("uncertain"),
+        504,
+        "provider_timeout",
+        "translation",
+        false,
+    )
+    .await;
+    assert_eq!(calls.load(Ordering::Relaxed), 12);
+    for (retries, expected) in [(0, 13), (2, 16)] {
+        let request = TranslateRequest {
+            target_language: "zh".into(),
+            texts: vec!["unavailable".into()],
+            retries: Some(retries),
+            ..Default::default()
+        };
+        error(
+            submit()
+                .header("content-type", "application/proto")
+                .body(request.encode_to_vec()),
+            502,
+            "provider_unavailable",
+            "translation",
+            true,
+        )
+        .await;
+        assert_eq!(calls.load(Ordering::Relaxed), expected);
+    }
     #[cfg(unix)]
     {
         assert!(

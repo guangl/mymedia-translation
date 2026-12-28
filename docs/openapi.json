@@ -395,6 +395,13 @@
             "description": "按返回顺序排列的待译文字。各项解码后的 UTF-8 字节数合计最多 48,000，不含 fields 和 context。字幕模式下每个元素对应一条字幕。",
             "x-maxTotalBytes": 48000
           },
+          "retries": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295,
+            "default": 1,
+            "description": "初译和校对共享的额外请求次数。0 禁用重试。每个阶段仍受原有超时限制。"
+          },
           "subtitle": {
             "type": "boolean",
             "default": false,

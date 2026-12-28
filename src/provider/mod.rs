@@ -1,9 +1,10 @@
 //! The only upstream for this service is DeepSeek. Provider errors never carry
 //! the response body, bearer token, prompt or user-supplied content.
 use crate::error::Code;
-use reqwest::{Client, Response, StatusCode, Url};
+use reqwest::{Client, Response, StatusCode, Url, header::RETRY_AFTER};
 use serde_json::{Value, json};
 use std::time::Duration;
+use tokio::time::{Instant, sleep};
 
 #[cfg(test)]
 #[path = "../../tests/unit/provider/tests.rs"]
@@ -49,36 +50,63 @@ impl Model {
         input: Value,
         limit: usize,
         timeout: Duration,
+        retries: &mut u32,
     ) -> Result<String, Code> {
-        let mut response = client
-            .post(self.endpoint.clone())
-            .timeout(timeout)
-            .bearer_auth(&self.api_key)
-            .json(&json!({
-                "model": self.model,
-                "messages": [
-                    {"role": "system", "content": prompt},
-                    {"role": "user", "content": input.to_string()}
-                ],
-                "response_format": {"type": "json_object"},
-                "temperature": 0.1,
-                "thinking": {"type": "disabled"},
-                "max_tokens": limit
-            }))
-            .send()
-            .await
-            .map_err(|error| {
-                if error.is_timeout() {
-                    Code::ProviderTimeout
-                } else if error.is_builder() {
-                    Code::ProviderAuth
-                } else if error.is_connect() {
-                    Code::ProviderUnavailable
-                } else {
-                    // A connection lost after dispatch may already have been billed.
-                    Code::ProviderRead
+        let payload = json!({
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": input.to_string()}
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": 0.1,
+            "thinking": {"type": "disabled"},
+            "max_tokens": limit
+        });
+        // All attempts share the stage deadline. Never rerun a completed draft
+        // just because the proofreader was temporarily unavailable.
+        let deadline = Instant::now() + timeout;
+        let send = || {
+            client
+                .post(self.endpoint.clone())
+                .timeout(deadline.saturating_duration_since(Instant::now()))
+                .bearer_auth(&self.api_key)
+                .json(&payload)
+                .send()
+        };
+        let mut delay = Duration::from_millis(250);
+        let mut response = loop {
+            let result = send().await;
+            let transient = match &result {
+                Err(error) => error.is_connect() && !error.is_timeout(),
+                Ok(reply) => {
+                    reply.status() == StatusCode::SERVICE_UNAVAILABLE
+                        && !reply.headers().contains_key(RETRY_AFTER)
                 }
-            })?;
+            };
+            if !transient || *retries == 0 || Instant::now() + delay >= deadline {
+                break result;
+            }
+            drop(result);
+            sleep(delay).await;
+            if Instant::now() >= deadline {
+                return Err(Code::ProviderTimeout);
+            }
+            *retries -= 1;
+            delay = (delay * 2).min(Duration::from_secs(4));
+        }
+        .map_err(|error| {
+            if error.is_timeout() {
+                Code::ProviderTimeout
+            } else if error.is_builder() {
+                Code::ProviderAuth
+            } else if error.is_connect() {
+                Code::ProviderUnavailable
+            } else {
+                // A connection lost after dispatch may already have been billed.
+                Code::ProviderRead
+            }
+        })?;
         let status = response.status();
         if !status.is_success() {
             if matches!(

@@ -62,6 +62,7 @@ const SUBTITLES: &str = r#"你是影视字幕译者。按 target_language 翻译
 #[derive(Deserialize)]
 struct Input {
     target_language: String,
+    retries: Option<u32>,
     texts: Vec<String>,
     #[serde(default)]
     subtitle: bool,
@@ -92,6 +93,7 @@ impl TranslationService for Service {
         let q = r.to_owned_message();
         let input = Input {
             target_language: q.target_language,
+            retries: q.retries,
             texts: q.texts,
             fields: q.fields,
             subtitle: q.subtitle,
@@ -182,9 +184,17 @@ async fn translate(service: &Service, input: Input) -> Result<TranslateResponse,
         )
     };
     let timeout = Duration::from_secs(if input.subtitle { 40 } else { 16 });
+    let mut retries = input.retries.unwrap_or(1);
     let reply = service
         .model
-        .complete(&service.client, prompt, payload.clone(), 8192, timeout)
+        .complete(
+            &service.client,
+            prompt,
+            payload.clone(),
+            8192,
+            timeout,
+            &mut retries,
+        )
         .await
         .map_err(|code| code.at("translation"))?;
     let values = translations(&reply, &input.texts, input.subtitle, None)?;
@@ -195,6 +205,7 @@ async fn translate(service: &Service, input: Input) -> Result<TranslateResponse,
         &input.texts,
         input.subtitle,
         timeout,
+        &mut retries,
     )
     .await?;
     Ok(TranslateResponse {

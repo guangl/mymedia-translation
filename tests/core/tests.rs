@@ -1,6 +1,7 @@
 use super::{
     BATCH, Batches, COUNT_LIMIT, JOB_SPLITS, TEXT_LIMIT, WINDOW_SPLITS, classify, metadata_batches,
 };
+use std::task::{Context, Poll, Waker};
 #[test]
 fn refuses_unknown_stages_and_permanent_failures() {
     let d = classify(
@@ -99,25 +100,94 @@ fn caps_failed_windows_and_preserves_the_original_order() {
 }
 
 #[test]
-fn only_retryable_gateway_failures_split_episode_and_work() {
-    let decide = |status, retry| super::metadata_retry(Some(status), retry, &[1, 2], |v| *v == 1);
-    assert!(matches!(decide(502,true),super::Retry::Split(a,b) if a==[1] && b==[2]));
-    assert!(matches!(decide(502, false), super::Retry::Stop));
-    assert!(matches!(decide(503, true), super::Retry::Stop));
-    assert!(matches!(
-        super::metadata_retry(Some(502), true, &[1], |_| true),
-        super::Retry::Repeat
-    ));
+fn gateway_retries_only_an_explicit_transient_failure() {
+    for (reply, expected) in [
+        (Ok("first"), Some("first")),
+        (Err((Some(502), true)), Some("second")),
+        (Err((Some(502), false)), None),
+        (Err((Some(503), true)), None),
+        (Err((None, true)), None),
+    ] {
+        let mut calls = 0;
+        let result = {
+            let future = super::retry_gateway(reply, async || {
+                calls += 1;
+                Some("second")
+            });
+            std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop()))
+        };
+        assert_eq!(result, Poll::Ready(expected));
+        assert_eq!(calls, usize::from(expected == Some("second")));
+    }
     assert!(!super::valid_metadata_text("a\0b"));
 }
 
 #[test]
-fn standby_respects_privacy_and_requires_both_endpoints_to_allow_splitting() {
-    assert!(!super::standby(true, true));
+fn standby_requires_both_endpoints_to_allow_splitting() {
     assert!(super::switch(false, "connect"));
+    for code in ["provider_unavailable", "provider_rate_limit"] {
+        assert!(!super::repeat(true, code));
+        assert!(super::switch(true, code));
+        assert!(!super::switch(false, code));
+    }
+    assert!(super::repeat(true, "busy"));
+    assert!(!super::repeat(false, "busy"));
     assert!(super::rpc_retry(false, None, false, None));
     assert!(!super::rpc_retry(false, None, true, None));
     assert_eq!(super::combined_split(true, None), None);
     assert_eq!(super::combined_split(false, Some(true)), Some(false));
     assert_eq!(super::combined_split(true, Some(false)), Some(false));
+}
+
+struct Mock {
+    calls: Vec<u64>,
+    split: bool,
+    retry: bool,
+}
+impl super::Transport for Mock {
+    type Value = ();
+    type Error = &'static str;
+    async fn attempt(
+        &mut self,
+        delay: std::time::Duration,
+    ) -> Result<(), super::Rejection<&'static str>> {
+        self.calls.push(delay.as_secs());
+        Err(super::Rejection {
+            error: "blocked",
+            split: self.split,
+            retry: self.retry,
+        })
+    }
+}
+
+#[test]
+fn submission_bounds_retries_and_does_not_repeat_reduced_batches() {
+    for (split, retry, expected) in [
+        (true, true, vec![0]),
+        (false, true, vec![0, 1, 3]),
+        (false, false, vec![0]),
+    ] {
+        let mut plan = super::Batches::new(12, 0, true);
+        for reduced in [false, true] {
+            let mut mock = Mock {
+                calls: vec![],
+                split,
+                retry,
+            };
+            let result = {
+                let future = plan.current().unwrap().submit(&mut mock);
+                std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop()))
+            };
+            if reduced {
+                assert_eq!(mock.calls, [0]);
+            } else {
+                assert_eq!(mock.calls, expected);
+            }
+            assert_eq!(
+                result,
+                Poll::Ready(if split { Ok(None) } else { Err("blocked") })
+            );
+            plan.split();
+        }
+    }
 }

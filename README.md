@@ -157,7 +157,7 @@ Connect 错误的 `message` 提供说明及处理建议。将 `details` 中类�
 | `502 provider_quota` | 检查模型账号余额和额度，恢复后重试 |
 | `504 provider_timeout` | 先确认模型用量和网络状态，避免重复计费 |
 
-仅在 `retryable` 为 `true` 时考虑有限次数的自动重试，并逐步延长等待时间。校对失败后重发会重新初译。参阅[完整错误表](https://guangl.github.io/mymedia-translation/#errors)和[启动排错](https://guangl.github.io/mymedia-translation/#troubleshooting)。
+调用方只需提交目标语言和原文。可传 `{"targetLanguage":"zh-CN","texts":["Hello"],"retries":2}`。初译和校对共享 `retries` 次额外请求，省略时为 1，设为 0 时不重试。临时连接失败或收到不带 Retry-After 的 503 时，从 250 毫秒开始延长等待，每次最多等 4 秒，维持各阶段原有的超时。校对重试沿用初译。超时、响应中断、鉴权失败和限流不会触发服务内部重发。调用方负责字段选择、译文复用和保存，收到上游不可用或限流错误时应避免立即重复提交整批。参阅[完整错误表](https://guangl.github.io/mymedia-translation/#errors)和[启动排错](https://guangl.github.io/mymedia-translation/#troubleshooting)。
 
 ## 开发与发布
 

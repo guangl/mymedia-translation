@@ -18,6 +18,7 @@ pub(super) async fn review(
     source: &[String],
     subtitle: bool,
     timeout: Duration,
+    retries: &mut u32,
 ) -> Result<Vec<String>, Failure> {
     payload["drafts"] = Value::Object(
         drafts
@@ -28,7 +29,7 @@ pub(super) async fn review(
     );
     let reply = service
         .model
-        .complete(&service.client, REVIEW, payload, 8192, timeout)
+        .complete(&service.client, REVIEW, payload, 8192, timeout, retries)
         .await
         .map_err(|code| code.at("proofread"))?;
     translations(&reply, source, subtitle, Some(drafts))
