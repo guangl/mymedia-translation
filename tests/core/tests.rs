@@ -97,3 +97,16 @@ fn caps_failed_windows_and_preserves_the_original_order() {
     assert_eq!(splits, [WINDOW_SPLITS, JOB_SPLITS - WINDOW_SPLITS, 0]);
     assert_eq!(accepted, (0..3 * BATCH).collect::<Vec<_>>());
 }
+
+#[test]
+fn only_retryable_gateway_failures_split_episode_and_work() {
+    let decide = |status, retry| super::metadata_retry(Some(status), retry, &[1, 2], |v| *v == 1);
+    assert!(matches!(decide(502,true),super::Retry::Split(a,b) if a==[1] && b==[2]));
+    assert!(matches!(decide(502, false), super::Retry::Stop));
+    assert!(matches!(decide(503, true), super::Retry::Stop));
+    assert!(matches!(
+        super::metadata_retry(Some(502), true, &[1], |_| true),
+        super::Retry::Repeat
+    ));
+    assert!(!super::valid_metadata_text("a\0b"));
+}

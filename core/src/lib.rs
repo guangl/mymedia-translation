@@ -1,4 +1,6 @@
 //! Limits and safe retry decisions shared by the translation service and its clients.
+use std::time::Duration;
+
 pub const TEXT_LIMIT: usize = 4000;
 pub const COUNT_LIMIT: usize = 24;
 pub const BYTE_LIMIT: usize = 48_000;
@@ -281,4 +283,32 @@ pub fn metadata_batches<'a, 'b>(
         }
         None
     })
+}
+
+pub const METADATA_DEADLINE: Duration = Duration::from_secs(40);
+pub const METADATA_COOLDOWN: Duration = Duration::from_secs(30);
+pub const METADATA_RESERVE: Duration = Duration::from_millis(100);
+pub fn valid_metadata_text(value: &str) -> bool {
+    !value.trim().is_empty() && !value.contains('\0') && value.chars().count() <= 8000
+}
+pub enum Retry<T> {
+    Stop,
+    Repeat,
+    Split(Vec<T>, Vec<T>),
+}
+pub fn metadata_retry<T: Copy>(
+    status: Option<u16>,
+    retryable: bool,
+    batch: &[T],
+    episode: impl Fn(&T) -> bool,
+) -> Retry<T> {
+    if status != Some(502) || !retryable {
+        return Retry::Stop;
+    }
+    let (first, second): (Vec<_>, Vec<_>) = batch.iter().copied().partition(episode);
+    if first.is_empty() || second.is_empty() {
+        Retry::Repeat
+    } else {
+        Retry::Split(first, second)
+    }
 }

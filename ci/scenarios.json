@@ -24,5 +24,6 @@
   {"id": "provider::tests::empty_selection_uses_the_default_model", "description": "默认和指定模型"},
   {"id": "provider::tests::distinguishes_invalid_headers_from_an_unreachable_provider", "description": "非法鉴权头与连接失败"},
   {"id": "provider::tests::rejects_broken_or_oversized_responses_and_stalled_bodies", "description": "响应断流、卡住和大小边界"},
-  {"id": "provider::tests::preserves_status_when_an_error_body_is_missing_or_invalid", "description": "错误正文损坏时按状态码处理"}
+  {"id": "provider::tests::preserves_status_when_an_error_body_is_missing_or_invalid", "description": "错误正文损坏时按状态码处理"},
+  {"id": "tests::only_retryable_gateway_failures_split_episode_and_work", "description": "按网关错误和内容类型决定重试与拆分"}
 ]
