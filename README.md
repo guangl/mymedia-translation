@@ -1,12 +1,15 @@
-# MyMedia Translation
+# 片屿翻译服务 · MyMedia Translation
 
-[![CI](https://github.com/guangl/mymedia-translation/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/guangl/mymedia-translation/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/guangl/mymedia-translation)](https://github.com/guangl/mymedia-translation/releases/latest)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![持续集成](https://github.com/guangl/mymedia-translation/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/guangl/mymedia-translation/actions/workflows/ci.yml)
+[![Rust](https://img.shields.io/badge/Rust-2024-934729)](Cargo.toml)
+[![Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-2767bc)](LICENSE)
+[![正式版](https://img.shields.io/github/v/release/guangl/mymedia-translation)](https://github.com/guangl/mymedia-translation/releases/latest)
 
-为影视资料和字幕提供翻译、校对的独立 HTTP 服务。调用方提交按顺序排列的文本，服务先翻译再逐条校对，按原顺序返回结果。可以接入 [MyMedia（片屿）](https://github.com/guangl/my-media)，也可以直接用 cURL、Python 或其他 HTTP 客户端调用。
+为影视资料和字幕提供翻译、校对的独立 Rust HTTP 服务。按顺序提交文本，服务先翻译再逐条校对，按原顺序返回结果。可接入[片屿](https://github.com/guangl/my-media)，也可直接用 cURL 或其他 HTTP 客户端调用。
 
-[完整文档](https://guangl.github.io/mymedia-translation/) · [OpenAPI 3.1](https://guangl.github.io/mymedia-translation/openapi.json) · [错误码速查](https://guangl.github.io/mymedia-translation/#errors) · [下载与版本记录](https://github.com/guangl/mymedia-translation/releases)
+[快速开始](#快速开始) · [完整文档](https://guangl.github.io/mymedia-translation/) · [OpenAPI 3.1](docs/openapi.json) · [错误码速查](https://guangl.github.io/mymedia-translation/#errors) · [下载](https://github.com/guangl/mymedia-translation/releases)
+
+[版本记录](CHANGELOG.md) · [使用帮助](SUPPORT.md) · [参与贡献](CONTRIBUTING.md) · [安全政策](SECURITY.md) · [第三方声明](THIRD_PARTY.md)
 
 ## 适用场景
 

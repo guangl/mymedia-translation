@@ -3,8 +3,10 @@ name = "mymedia-translation"
 version = "1.0.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "Standalone HTTP translation and proofreading for media metadata and subtitles"
+description = "为影视资料和字幕提供翻译与校对的独立 HTTP 服务"
 repository = "https://github.com/guangl/mymedia-translation"
+readme = "README.md"
+documentation = "https://guangl.github.io/mymedia-translation/"
 publish = false
 
 [dependencies]
