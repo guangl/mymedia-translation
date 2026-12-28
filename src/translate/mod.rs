@@ -119,18 +119,18 @@ impl Input {
         {
             return Err(Code::InvalidLanguage.into());
         }
-        if !(1..=24).contains(&self.texts.len()) {
+        if !(1..=translation_core::COUNT_LIMIT).contains(&self.texts.len()) {
             return Err(Code::InvalidCount.into());
         }
         for (i, text) in self.texts.iter().enumerate() {
             if text.trim().is_empty() || text.contains('\0') {
                 return Err(Code::InvalidText.at("request").item(i));
             }
-            if text.chars().count() > 4000 {
+            if text.chars().count() > translation_core::TEXT_LIMIT {
                 return Err(Code::TextTooLong.at("request").item(i));
             }
         }
-        if self.texts.iter().map(String::len).sum::<usize>() > 48_000 {
+        if self.texts.iter().map(String::len).sum::<usize>() > translation_core::BYTE_LIMIT {
             return Err(Code::BatchTooLarge.into());
         }
         if (!self.fields.is_empty() && self.fields.len() != self.texts.len())
@@ -145,9 +145,12 @@ impl Input {
                 .flat_map(|(a, b)| [a, b])
                 .chain(&context.next);
             if context.previous.len() > 3
-                || context.next.len() > 2
-                || lines
-                    .any(|s| s.trim().is_empty() || s.contains('\0') || s.chars().count() > 4000)
+                || context.next.len() > translation_core::NEXT
+                || lines.any(|s| {
+                    s.trim().is_empty()
+                        || s.contains('\0')
+                        || s.chars().count() > translation_core::TEXT_LIMIT
+                })
             {
                 return Err(Code::InvalidContext.into());
             }
@@ -238,7 +241,9 @@ fn translations(
                 || text.contains('\0')
                 || text.chars().count() > 8000
                 || subtitle
-                    && (text.contains(['\r', '\n']) || text.contains("-->") || text.len() > 4000)
+                    && (text.contains(['\r', '\n'])
+                        || text.contains("-->")
+                        || text.len() > translation_core::TEXT_LIMIT)
             {
                 return Err(invalid());
             }

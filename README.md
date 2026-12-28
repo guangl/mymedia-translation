@@ -11,6 +11,8 @@
 
 [版本记录](CHANGELOG.md) · [使用帮助](SUPPORT.md) · [参与贡献](CONTRIBUTING.md) · [安全政策](SECURITY.md) · [第三方声明](THIRD_PARTY.md)
 
+[共享库](core/src/lib.rs)定义请求上限、字幕分批、失败分类和重试条件。调用方自行保存进度和译文。
+
 ## 适用场景
 
 - **影视资料**。通过 `fields` 标明片名、简介、集名等用途，让同一批文本采用一致的译名和语气。

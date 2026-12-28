@@ -1,0 +1,99 @@
+use super::{
+    BATCH, Batches, COUNT_LIMIT, JOB_SPLITS, TEXT_LIMIT, WINDOW_SPLITS, classify, metadata_batches,
+};
+#[test]
+fn refuses_unknown_stages_and_permanent_failures() {
+    let d = classify(
+        502,
+        "provider_quota",
+        "private",
+        Some(COUNT_LIMIT as u64),
+        true,
+        false,
+    );
+    assert!(!d.retryable && !d.split_batch && d.index.is_none());
+    assert_eq!(d.stage, "service");
+    let d = classify(502, "output_count", "translation", Some(1), true, false);
+    assert!(d.retryable && d.split_batch);
+    assert!(!classify(502, "output_count", "translation", None, false, false).retryable);
+}
+
+#[test]
+fn resumption_preserves_boundaries_and_children_do_not_retry() {
+    let mut plan = Batches::new(14, 6, true);
+    let first = plan.current().unwrap();
+    assert!(first.retry(0, true) && first.can_split(0, true));
+    assert!(!first.can_split(1, true) && !first.can_split(0, false));
+    plan.split();
+    for (start, end) in [(6, 9), (9, 12), (12, 14)] {
+        let batch = plan.current().unwrap();
+        assert_eq!((batch.start, batch.end), (start, end));
+        assert_eq!(batch.retry(0, true), start == 12);
+        plan.accept();
+    }
+    assert!(plan.current().is_none());
+    assert!(
+        !Batches::new(4, 0, false)
+            .current()
+            .unwrap()
+            .can_split(0, true)
+    );
+}
+
+#[test]
+fn groups_metadata_by_both_limits_and_skips_oversize_fields() {
+    let key = String::from("a");
+    let large = "文".repeat(TEXT_LIMIT);
+    let oversized = "x".repeat(TEXT_LIMIT + 1);
+    let mut fields = vec![(&key, &key); COUNT_LIMIT];
+    fields.extend([
+        (&key, &large),
+        (&key, &large),
+        (&key, &oversized),
+        (&key, &key),
+    ]);
+    assert_eq!(
+        metadata_batches(&fields)
+            .map(|b| b.len())
+            .collect::<Vec<_>>(),
+        [COUNT_LIMIT, 1, 1, 1]
+    );
+}
+
+#[test]
+fn classifies_known_errors_without_exposing_unknown_gateway_text() {
+    for code in "unauthorized not_found method_not_allowed body_too_large batch_too_large unsupported_media_type invalid_json invalid_request invalid_language invalid_count invalid_text text_too_long invalid_fields invalid_context busy provider_auth provider_quota provider_model provider_timeout provider_unavailable provider_rate_limit provider_rejected provider_content_filtered provider_too_large provider_read provider_invalid_json provider_truncated provider_empty output_invalid_json output_count output_invalid_text output_markup".split_whitespace() {
+        let d=classify(502,code,"proofread",None,true,false);
+        assert_eq!(d.code,code);
+        assert!(!d.message.is_empty());
+        assert_eq!(d.split_batch,code.starts_with("output_"));
+    }
+    for status in [302, 400, 401, 404, 405, 413, 415, 429, 502, 503, 504, 500] {
+        let d = classify(status, "secret", "request", None, true, true);
+        assert_eq!(d.code, "http");
+        assert!(!d.message.contains("secret"));
+        assert_eq!(d.split_batch, status == 502);
+    }
+}
+
+#[test]
+fn caps_failed_windows_and_preserves_the_original_order() {
+    let mut plan = Batches::new(3 * BATCH, 0, true);
+    plan.accept();
+    let mut accepted = Vec::new();
+    let mut splits = [0; 3];
+    while let Some(batch) = plan.current() {
+        assert!(!batch.retry(0, false));
+        if batch.can_split(0, true) {
+            splits[batch.start / BATCH] += 1;
+            plan.split();
+        } else {
+            plan.split();
+            assert_eq!(plan.current().unwrap().end, batch.end);
+            accepted.extend(batch.start..batch.end);
+            plan.accept();
+        }
+    }
+    assert_eq!(splits, [WINDOW_SPLITS, JOB_SPLITS - WINDOW_SPLITS, 0]);
+    assert_eq!(accepted, (0..3 * BATCH).collect::<Vec<_>>());
+}

@@ -1,6 +1,7 @@
 FROM rust:slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock build.rs ./
+COPY core/ core/
 COPY src/ src/
 RUN cargo build --locked --release --bin mymedia-translation
 
