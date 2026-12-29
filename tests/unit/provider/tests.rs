@@ -257,3 +257,36 @@ async fn honors_upstream_retry_after_without_replaying_a_post() {
     .await;
     assert_eq!(result, Err(Code::ProviderUnavailable));
 }
+
+#[tokio::test]
+async fn short_deadlines_do_not_spend_the_retry_budget() {
+    assert_eq!(
+        super::wait_for_retry(Duration::ZERO, tokio::time::Instant::now()).await,
+        Err(Code::ProviderTimeout)
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model = Model::deepseek("fixture".into(), String::new())
+        .with_test_port(Some(listener.local_addr().unwrap().port().to_string()));
+    let client = Client::builder().no_proxy().build().unwrap();
+    let app = Router::new().route(
+        "/chat/completions",
+        post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+    );
+    let handle = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut retries = 1;
+    assert_eq!(
+        model
+            .complete(
+                &client,
+                "test",
+                json!({}),
+                10,
+                Duration::from_millis(200),
+                &mut retries
+            )
+            .await,
+        Err(Code::ProviderUnavailable)
+    );
+    assert_eq!(retries, 1);
+    handle.abort();
+}

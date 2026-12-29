@@ -143,6 +143,7 @@ struct Mock {
     calls: Vec<u64>,
     split: bool,
     retry: bool,
+    succeed: bool,
 }
 impl super::Transport for Mock {
     type Value = ();
@@ -152,6 +153,9 @@ impl super::Transport for Mock {
         delay: std::time::Duration,
     ) -> Result<(), super::Rejection<&'static str>> {
         self.calls.push(delay.as_secs());
+        if self.succeed {
+            return Ok(());
+        }
         Err(super::Rejection {
             error: "blocked",
             split: self.split,
@@ -171,6 +175,7 @@ fn submission_bounds_retries_and_does_not_repeat_reduced_batches() {
         for reduced in [false, true] {
             let mut mock = Mock {
                 calls: vec![],
+                succeed: false,
                 split,
                 retry,
             };
@@ -190,4 +195,58 @@ fn submission_bounds_retries_and_does_not_repeat_reduced_batches() {
             plan.split();
         }
     }
+}
+
+#[test]
+fn only_retryable_gateway_failures_split_episode_and_work() {
+    for (hint, remote, retry, expected) in [
+        (false, true, true, false),
+        (true, false, false, true),
+        (true, true, false, false),
+        (true, true, true, true),
+    ] {
+        assert_eq!(super::split(hint, remote, retry), expected);
+    }
+    assert!(super::local_split("unexpected_translation_count"));
+    assert!(!super::local_split("provider_timeout"));
+    assert!(!super::rpc_retry(true, None, false, None));
+    assert!(!super::rpc_retry(false, Some(false), false, None));
+    for (code, hint, expected) in [
+        ("provider_timeout", true, true),
+        ("unknown", true, false),
+        ("provider_timeout", false, false),
+    ] {
+        assert_eq!(
+            super::rpc_retry(false, Some(true), true, Some((code, hint))),
+            expected
+        );
+    }
+    for (status, code, typed, rejected) in [
+        (429, Some("resource_exhausted"), false, true),
+        (429, None, false, false),
+        (400, None, false, false),
+        (429, Some("resource_exhausted"), true, false),
+    ] {
+        assert_eq!(super::rejected(status, code, typed).is_some(), rejected);
+    }
+    assert!(!super::valid_metadata_text(" "));
+    assert!(super::valid_metadata_text(&"界".repeat(8000)));
+    assert!(!super::valid_metadata_text(&"界".repeat(8001)));
+}
+
+#[test]
+fn successful_batch_completes_without_a_retry() {
+    let mut mock = Mock {
+        calls: vec![],
+        split: false,
+        retry: true,
+        succeed: true,
+    };
+    let mut plan = super::Batches::new(1, 0, true);
+    let result = {
+        let future = plan.current().unwrap().submit(&mut mock);
+        std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop()))
+    };
+    assert_eq!(result, Poll::Ready(Ok(Some(()))));
+    assert_eq!(mock.calls, [0]);
 }

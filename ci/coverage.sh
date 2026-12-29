@@ -44,7 +44,7 @@ run_tests() {
 }
 
 report() {
-  cargo llvm-cov report --json --output-path coverage/llvm.json \
+  cargo llvm-cov report -p mymedia-translation -p translation-core --json --output-path coverage/llvm.json \
     --ignore-filename-regex '/tests/'
 }
 

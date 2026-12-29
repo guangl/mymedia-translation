@@ -18,6 +18,14 @@ pub(crate) struct Model {
     pub(crate) api_key: String,
 }
 
+async fn wait_for_retry(delay: Duration, deadline: Instant) -> Result<(), Code> {
+    sleep(delay).await;
+    if Instant::now() >= deadline {
+        return Err(Code::ProviderTimeout);
+    }
+    Ok(())
+}
+
 impl Model {
     pub(crate) fn deepseek(key: String, model: String) -> Self {
         let model = if model.trim().is_empty() {
@@ -88,10 +96,7 @@ impl Model {
                 break result;
             }
             drop(result);
-            sleep(delay).await;
-            if Instant::now() >= deadline {
-                return Err(Code::ProviderTimeout);
-            }
+            wait_for_retry(delay, deadline).await?;
             *retries -= 1;
             delay = (delay * 2).min(Duration::from_secs(4));
         }
